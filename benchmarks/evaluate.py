@@ -12,6 +12,11 @@ from catanatron.state_functions import get_actual_victory_points
 from catan_ai_player import CatanAIPlayer
 from benchmarks.players.baseline import CatanAIPlayer as OriginalPlayer
 from benchmarks.players.before_roads import CatanAIPlayer as BeforeRoadsPlayer
+from benchmarks.players.before_development import CatanAIPlayer as BeforeDevelopmentPlayer
+from benchmarks.players.before_goals import CatanAIPlayer as BeforeGoalsPlayer
+from benchmarks.players.before_discard import CatanAIPlayer as BeforeDiscardPlayer
+from benchmarks.players.before_longest_road import CatanAIPlayer as BeforeRoadStrategyPlayer
+from benchmarks.players.before_no_goal import CatanAIPlayer as BeforeNoGoalPlayer
 
 
 class ActionCounts(GameAccumulator):
@@ -46,13 +51,17 @@ def main():
     parser.add_argument('--games', type=int, default=100)
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--opponent', choices=['value', 'random'], default='value')
-    parser.add_argument('--baseline', choices=['original', 'before-roads'], default='before-roads')
+    parser.add_argument('--baseline', choices=['original', 'before-roads', 'before-development', 'before-goals', 'before-discard', 'before-longest-road', 'before-no-goal'], default='before-no-goal')
     parser.add_argument('--output', type=Path, default=Path('results/evaluation.json'))
     args = parser.parse_args()
     if args.games < 1:
         parser.error('--games must be positive')
     opponent = ValueFunctionPlayer if args.opponent == 'value' else RandomPlayer
-    baseline = OriginalPlayer if args.baseline == 'original' else BeforeRoadsPlayer
+    baseline = {'original': OriginalPlayer, 'before-roads': BeforeRoadsPlayer,
+                'before-development': BeforeDevelopmentPlayer,
+                'before-goals': BeforeGoalsPlayer, 'before-discard': BeforeDiscardPlayer,
+                'before-longest-road': BeforeRoadStrategyPlayer,
+                'before-no-goal': BeforeNoGoalPlayer}[args.baseline]
     report = {name: evaluate(cls, opponent, args.games, args.seed)
               for name, cls in [('baseline', baseline), ('current', CatanAIPlayer)]}
     report['metadata'] = dict(opponent=args.opponent, baseline=args.baseline,

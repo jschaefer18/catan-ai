@@ -1,15 +1,30 @@
 from collections import Counter
 from catanatron import Player
 from catanatron.models.enums import Action, ActionType, CITY, SETTLEMENT, ORE, BRICK, RESOURCES
-from catanatron.models.decks import SETTLEMENT_COST_FREQDECK, CITY_COST_FREQDECK
+from catanatron.models.decks import CITY_COST_FREQDECK
 from catanatron.models.map import number_probability
 from catanatron.state_functions import get_visible_victory_points, player_num_resource_cards
 from opening import OpeningScorer
 from expansion import road_scores
+from development import choose_development, choose_purchase
+from discarding import choose_discard
+from fallback_planning import fallback_plan
+from building_goals import choose_goal_cost, close_to_goal
+from longest_road import score_roads, choose_race_road, road_context
+from catanatron.state_functions import get_actual_victory_points
 
 
 class CatanAIPlayer(Player):
     """Choose productive locations with complementary resources."""
+
+    # Selected on fresh-seed validation; see docs/DEVELOPMENT_REPORT.md.
+    development_purchase = 'eager'
+    monopoly_minimum = 4
+    # Broader goal policies regressed; see docs/BUILDING_GOALS_REPORT.md.
+    goal_policy = 'conservative'
+    protect_close_goal = False
+    expand_with_open_site = False
+    road_race_gap = 2
 
     def before(self, game):
         self._trade_turn = None
@@ -17,14 +32,27 @@ class CatanAIPlayer(Player):
         self._opening = OpeningScorer(game.state.board.map)
 
     def build_goal(self, game):
-        """Reserve a settlement's cost if reachable; otherwise aim for a city."""
-        state = game.state
-        buildings = state.buildings_by_color[self.color]
-        if len(buildings[SETTLEMENT]) < 5 and state.board.buildable_node_ids(self.color):
-            return SETTLEMENT_COST_FREQDECK
-        if buildings[SETTLEMENT] and len(buildings[CITY]) < 4:
-            return CITY_COST_FREQDECK
-        return None
+        """Choose the building goal used by trades and resource-gaining cards."""
+        return choose_goal_cost(self, game)
+
+    def resource_goal(self, game):
+        goal = self.build_goal(game)
+        if goal is not None:
+            return goal
+        plan = fallback_plan(self, game)
+        return list(plan.cost) if plan is not None else None
+
+    def choose_fallback(self, game, actions):
+        plan = fallback_plan(self, game)
+        if plan is None:
+            return None
+        if plan.next_road is not None and plan.next_road in actions:
+            return plan.next_road
+        if plan.kind == 'development_card':
+            purchase = choose_purchase(self, game, actions, None)
+            if purchase is not None:
+                return purchase
+        return self.choose_trade(game, actions, plan.cost)
 
     def choose_trade(self, game, actions, goal):
         hand = [player_num_resource_cards(game.state, self.color, r) for r in RESOURCES]
@@ -130,7 +158,15 @@ class CatanAIPlayer(Player):
                             for resource, value in production.items())
         return sum(production.values()) + new_resources / 36
 
+    def score_roads(self, game, actions, free=False):
+        expansion = road_scores(game.state.board, self.color, actions,
+                                lambda n: self.settlement_score(game, n))
+        return score_roads(self, game, actions, expansion, free)
+
     def decide(self, game, playable_actions):
+        discard = choose_discard(self, game, playable_actions)
+        if discard is not None:
+            return discard
         if getattr(game.state, 'is_initial_build_phase', False):
             scorer = self._opening
             if playable_actions[0].action_type == ActionType.BUILD_SETTLEMENT:
@@ -142,6 +178,27 @@ class CatanAIPlayer(Player):
         robber_actions = [a for a in playable_actions if a.action_type == ActionType.MOVE_ROBBER]
         if robber_actions:
             return max(robber_actions, key=lambda a: self.robber_score(game, a))
+        # Take a reachable winning award before a building or development card
+        # spends resources needed for its road sequence.
+        roads = [a for a in playable_actions if a.action_type == ActionType.BUILD_ROAD]
+        if (roads and getattr(game.state.board, 'road_lengths', {}).get(self.color, 0) >= 2
+                and game.state.board.road_color != self.color
+                and any(a.action_type == ActionType.END_TURN for a in playable_actions)
+                and get_actual_victory_points(game.state, self.color) + 2 >= game.vps_to_win):
+            expansion = road_scores(game.state.board, self.color, roads,
+                                    lambda n: self.settlement_score(game, n))
+            road = choose_race_road(self, game, roads, self.build_goal(game), expansion)
+            if road is not None:
+                # Only promote a funded capture, not a speculative extension.
+                context = road_context(self, game, roads)
+                if context and context[2][road].takes_award:
+                    return road
+        development = choose_development(self, game, playable_actions)
+        if development is not None:
+            return development
+        roll = next((a for a in playable_actions if a.action_type == ActionType.ROLL), None)
+        if roll is not None:
+            return roll
         confirmations = [a for a in playable_actions if a.action_type == ActionType.CONFIRM_TRADE]
         if confirmations:
             # Offer already preserves our goal. Prefer helping the lowest-VP accepter.
@@ -150,18 +207,38 @@ class CatanAIPlayer(Player):
         # decisions (setup, discards, responses, free roads) on their own path.
         normal_turn = any(a.action_type == ActionType.END_TURN for a in playable_actions)
         goal = self.build_goal(game) if normal_turn else None
-        for action_type in (ActionType.BUILD_SETTLEMENT, ActionType.BUILD_CITY,
-                            ActionType.BUILD_ROAD, ActionType.BUY_DEVELOPMENT_CARD):
+        buildings = (ActionType.BUILD_CITY, ActionType.BUILD_SETTLEMENT) if goal == CITY_COST_FREQDECK else (
+            ActionType.BUILD_SETTLEMENT, ActionType.BUILD_CITY)
+        for action_type in (*buildings, ActionType.BUILD_ROAD, ActionType.BUY_DEVELOPMENT_CARD):
+            if normal_turn and action_type == ActionType.BUILD_ROAD:
+                roads = [a for a in playable_actions if a.action_type == ActionType.BUILD_ROAD]
+                if roads and getattr(game.state.board, 'road_lengths', {}).get(self.color, 0) >= 2:
+                    expansion = road_scores(game.state.board, self.color, roads,
+                                            lambda n: self.settlement_score(game, n))
+                    road = choose_race_road(self, game, roads, goal, expansion)
+                    if road is not None:
+                        return road
+            if normal_turn and goal is None and action_type == ActionType.BUILD_ROAD:
+                fallback = self.choose_fallback(game, playable_actions)
+                if fallback is not None:
+                    return fallback
+                return next(a for a in playable_actions if a.action_type == ActionType.END_TURN)
             if normal_turn and goal is not None and action_type == ActionType.BUILD_ROAD:
+                can_buy_card = any(a.action_type == ActionType.BUY_DEVELOPMENT_CARD for a in playable_actions)
+                save_for_building = can_buy_card and close_to_goal(self, game, goal)
+                purchase = None if save_for_building else choose_purchase(
+                    self, game, playable_actions, goal)
+                if purchase is not None:
+                    return purchase
                 trade = self.choose_trade(game, playable_actions, goal)
                 if trade is not None:
                     return trade
                 # A city goal reserves ore/wheat, so surplus wood/brick can
                 # expand our network. A reachable settlement reserves both.
-                if goal == CITY_COST_FREQDECK:
+                if goal == CITY_COST_FREQDECK and (self.expand_with_open_site or not
+                        game.state.board.buildable_node_ids(self.color)):
                     roads = [a for a in playable_actions if a.action_type == ActionType.BUILD_ROAD]
-                    scores = road_scores(game.state.board, self.color, roads,
-                                         lambda n: self.settlement_score(game, n))
+                    scores = self.score_roads(game, roads) if roads else {}
                     if scores and max(scores.values()) > 0:
                         return max(roads, key=scores.get)
                 # Save resources rather than spend reserved cards on unrelated
@@ -176,8 +253,7 @@ class CatanAIPlayer(Player):
                 return max(candidates, key=lambda a: sum(
                     game.state.board.map.node_production[a.value].values()))
             if action_type == ActionType.BUILD_ROAD:
-                scores = road_scores(game.state.board, self.color, candidates,
-                                     lambda n: self.settlement_score(game, n))
+                scores = self.score_roads(game, candidates, free=not normal_turn)
                 best = max(candidates, key=scores.get)
                 if not normal_turn or scores[best] > 0:
                     return best

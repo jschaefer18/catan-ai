@@ -8,6 +8,7 @@ from catanatron.models.board import STATIC_GRAPH
 from catanatron.models.enums import Action, ActionType, SETTLEMENT, CITY, WOOD
 from expansion import road_scores
 from catan_ai_player import CatanAIPlayer
+from catanatron.models.decks import SETTLEMENT_COST_FREQDECK, CITY_COST_FREQDECK
 
 
 class ExpansionTests(unittest.TestCase):
@@ -60,15 +61,28 @@ class ExpansionTests(unittest.TestCase):
         with patch.object(player, 'choose_trade', return_value=None):
             self.assertEqual(player.decide(game, [end] + actions), actions[1])
 
-    def test_reachable_settlement_still_reserves_wood_and_brick(self):
+    def test_selected_settlement_still_reserves_wood_and_brick(self):
         board, path, actions = self.fixture()
         board.buildable_node_ids = lambda color: [path[2]]
         state = SimpleNamespace(is_initial_build_phase=False, board=board,
             buildings_by_color={Color.RED: {SETTLEMENT: [0], CITY: []}})
         game = SimpleNamespace(state=state)
         end = Action(Color.RED, ActionType.END_TURN, None)
-        with patch.object(CatanAIPlayer, 'choose_trade', return_value=None):
+        with patch.object(CatanAIPlayer, 'choose_trade', return_value=None), \
+                patch.object(CatanAIPlayer, 'build_goal', return_value=SETTLEMENT_COST_FREQDECK):
             self.assertEqual(CatanAIPlayer(Color.RED).decide(game, actions + [end]), end)
+
+    def test_city_goal_does_not_expand_past_open_settlement_site(self):
+        board, path, actions = self.fixture()
+        board.buildable_node_ids = lambda color: [path[2]]
+        game = SimpleNamespace(state=SimpleNamespace(board=board))
+        end = Action(Color.RED, ActionType.END_TURN, None)
+        player = CatanAIPlayer(Color.RED)
+        with patch.object(player, 'build_goal', return_value=CITY_COST_FREQDECK), \
+                patch.object(player, 'choose_trade', return_value=None), \
+                patch('catan_ai_player.road_scores') as scores:
+            self.assertEqual(player.decide(game, actions + [end]), end)
+            scores.assert_not_called()
 
     def test_no_available_sites_means_no_expansion_value(self):
         board, _, actions = self.fixture()

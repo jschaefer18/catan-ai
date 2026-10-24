@@ -1,0 +1,190 @@
+from collections import Counter
+from catanatron import Player
+from catanatron.models.enums import Action, ActionType, CITY, SETTLEMENT, ORE, BRICK, RESOURCES
+from catanatron.models.decks import SETTLEMENT_COST_FREQDECK, CITY_COST_FREQDECK
+from catanatron.models.map import number_probability
+from catanatron.state_functions import get_visible_victory_points, player_num_resource_cards
+from opening import OpeningScorer
+from expansion import road_scores
+
+
+class CatanAIPlayer(Player):
+    """Choose productive locations with complementary resources."""
+
+    def before(self, game):
+        self._trade_turn = None
+        self._offers = set()
+        self._opening = OpeningScorer(game.state.board.map)
+
+    def build_goal(self, game):
+        """Reserve a settlement's cost if reachable; otherwise aim for a city."""
+        state = game.state
+        buildings = state.buildings_by_color[self.color]
+        if len(buildings[SETTLEMENT]) < 5 and state.board.buildable_node_ids(self.color):
+            return SETTLEMENT_COST_FREQDECK
+        if buildings[SETTLEMENT] and len(buildings[CITY]) < 4:
+            return CITY_COST_FREQDECK
+        return None
+
+    def choose_trade(self, game, actions, goal):
+        hand = [player_num_resource_cards(game.state, self.color, r) for r in RESOURCES]
+        missing = [max(cost - have, 0) for cost, have in zip(goal, hand)]
+        if not any(missing):
+            return None
+        turn = (game.id, game.state.num_turns)
+        if getattr(self, '_trade_turn', None) != turn:
+            self._trade_turn, self._offers = turn, set()
+        # At most two different offers per turn, using only surplus cards.
+        # Offers are generated explicitly: the engine does not list them.
+        if len(self._offers) < 2:
+            for amount in (1, 2):
+                for receive, shortage in enumerate(missing):
+                    if not shortage:
+                        continue
+                    for give in range(len(RESOURCES)):
+                        if hand[give] - goal[give] < amount:
+                            continue
+                        offering, asking = [0] * 5, [0] * 5
+                        offering[give], asking[receive] = amount, 1
+                        value = tuple(offering + asking)
+                        if value not in self._offers:
+                            self._offers.add(value)
+                            return Action(self.color, ActionType.OFFER_TRADE, value)
+        candidates = []
+        for action in actions:
+            if action.action_type != ActionType.MARITIME_TRADE:
+                continue
+            after = hand.copy()
+            for resource in action.value[:4]:
+                if resource is not None:
+                    after[RESOURCES.index(resource)] -= 1
+            after[RESOURCES.index(action.value[4])] += 1
+            # Never spend a reserved card or create a new shortage.
+            if any(have < min(hand[i], goal[i]) for i, have in enumerate(after)):
+                continue
+            deficit = sum(max(cost - have, 0) for cost, have in zip(goal, after))
+            if deficit < sum(missing):
+                candidates.append((deficit, -sum(after), action))
+        return min(candidates, key=lambda item: item[:2])[2] if candidates else None
+
+    def robber_score(self, game, action):
+        """Score public production denied; weights are initial heuristic choices."""
+        state = game.state
+        board = state.board
+        coordinate, victim = action.value
+        tile = board.map.land_tiles[coordinate]
+        probability = number_probability(tile.number) if tile.resource else 0
+        points = {color: get_visible_victory_points(state, color)
+                  for color in state.colors}
+        leaders = set()
+        for color in state.colors:
+            if color == self.color:
+                continue
+            others = [vp for other, vp in points.items() if other != color]
+            if (points[color] >= max(others) + 2
+                    or points[color] >= game.vps_to_win - 1):
+                leaders.add(color)
+
+        blocked = Counter()
+        for node in tile.nodes.values():
+            building = board.buildings.get(node)
+            if building:
+                color, kind = building
+                blocked[color] += probability * (2 if kind == CITY else 1)
+        # A leader's production has triple weight. Strong self-blocking penalty
+        # keeps the AI from sacrificing its own best tile for a small gain.
+        score = sum(amount * (3 if color in leaders else 1)
+                    for color, amount in blocked.items() if color != self.color)
+        score -= 4 * blocked[self.color]
+        # Small shared-tile bonus; expected production remains the main signal.
+        score += sum(amount > 0 for color, amount in blocked.items()
+                     if color != self.color) / 36
+
+        # Resource control means share of occupied, probability-weighted output,
+        # not share of all map hexes. Never reward blocking our own supply.
+        if tile.resource in (ORE, BRICK) and probability >= 3 / 36 and not blocked[self.color]:
+            own = total = 0
+            for node, (color, kind) in board.buildings.items():
+                output = board.map.node_production[node][tile.resource] * (2 if kind == CITY else 1)
+                total += output
+                if color == self.color:
+                    own += output
+            if total and own / total >= 2 / 3:
+                score += sum(amount for color, amount in blocked.items()
+                             if color != self.color)
+        if victim is not None:
+            score += 1 / 36
+            if victim in leaders:
+                score += 1 / 36
+        return score
+
+    def settlement_score(self, game, node_id):
+        board = game.state.board
+        production = board.map.node_production[node_id]
+        existing = Counter()
+        for node, (color, _) in board.buildings.items():
+            if color == self.color:
+                existing.update(board.map.node_production[node])
+        # Each new resource type is worth one dice pip (1/36 expected cards).
+        new_resources = sum(value > 0 and existing[resource] == 0
+                            for resource, value in production.items())
+        return sum(production.values()) + new_resources / 36
+
+    def decide(self, game, playable_actions):
+        if getattr(game.state, 'is_initial_build_phase', False):
+            scorer = self._opening
+            if playable_actions[0].action_type == ActionType.BUILD_SETTLEMENT:
+                return max(playable_actions, key=lambda a: scorer.settlement_score(
+                    game.state.board, self.color, a.value))
+            if playable_actions[0].action_type == ActionType.BUILD_ROAD:
+                return max(playable_actions, key=lambda a: scorer.road_score(
+                    game.state.board, self.color, a.value))
+        robber_actions = [a for a in playable_actions if a.action_type == ActionType.MOVE_ROBBER]
+        if robber_actions:
+            return max(robber_actions, key=lambda a: self.robber_score(game, a))
+        confirmations = [a for a in playable_actions if a.action_type == ActionType.CONFIRM_TRADE]
+        if confirmations:
+            # Offer already preserves our goal. Prefer helping the lowest-VP accepter.
+            return min(confirmations, key=lambda a: get_visible_victory_points(game.state, a.value[-1]))
+        # Trades are possible only in our normal post-roll turn. Keep forced
+        # decisions (setup, discards, responses, free roads) on their own path.
+        normal_turn = any(a.action_type == ActionType.END_TURN for a in playable_actions)
+        goal = self.build_goal(game) if normal_turn else None
+        for action_type in (ActionType.BUILD_SETTLEMENT, ActionType.BUILD_CITY,
+                            ActionType.BUILD_ROAD, ActionType.BUY_DEVELOPMENT_CARD):
+            if normal_turn and goal is not None and action_type == ActionType.BUILD_ROAD:
+                trade = self.choose_trade(game, playable_actions, goal)
+                if trade is not None:
+                    return trade
+                # A city goal reserves ore/wheat, so surplus wood/brick can
+                # expand our network. A reachable settlement reserves both.
+                if goal == CITY_COST_FREQDECK:
+                    roads = [a for a in playable_actions if a.action_type == ActionType.BUILD_ROAD]
+                    scores = road_scores(game.state.board, self.color, roads,
+                                         lambda n: self.settlement_score(game, n))
+                    if scores and max(scores.values()) > 0:
+                        return max(roads, key=scores.get)
+                # Save resources rather than spend reserved cards on unrelated
+                # roads/dev cards while waiting to finish the chosen building.
+                return next(a for a in playable_actions if a.action_type == ActionType.END_TURN)
+            candidates = [a for a in playable_actions if a.action_type == action_type]
+            if not candidates:
+                continue
+            if action_type == ActionType.BUILD_SETTLEMENT:
+                return max(candidates, key=lambda a: self.settlement_score(game, a.value))
+            if action_type == ActionType.BUILD_CITY:
+                return max(candidates, key=lambda a: sum(
+                    game.state.board.map.node_production[a.value].values()))
+            if action_type == ActionType.BUILD_ROAD:
+                scores = road_scores(game.state.board, self.color, candidates,
+                                     lambda n: self.settlement_score(game, n))
+                best = max(candidates, key=scores.get)
+                if not normal_turn or scores[best] > 0:
+                    return best
+                # Optional roads with no expansion benefit can wait; forced
+                # free-road decisions still return a legal action above.
+                continue
+            return candidates[0]
+        if normal_turn:
+            return next(a for a in playable_actions if a.action_type == ActionType.END_TURN)
+        return playable_actions[0]
