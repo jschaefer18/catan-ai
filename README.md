@@ -1,6 +1,6 @@
 # Catan AI
 
-BYU-Idaho CS 499 senior project: an explainable, rule-based AI player for *Settlers of Catan*, plus tools to inspect its decisions, compare strategy versions, and play it in a browser.
+An explainable, rule-based AI player for *Settlers of Catan*, with tools to inspect decisions, compare strategy versions, and play in a browser.
 
 ## What the project is
 
@@ -14,7 +14,7 @@ The project also includes:
 
 The default player is a hand-built heuristic, not a trained machine-learning model. The optional **Adaptive Catan AI** switches between existing strategy profiles using public game conditions; it remains experimental because fresh-seed evaluation has not shown a reliable improvement over the balanced player. The latest candidate screen likewise did not establish a general win-rate or point gain. The project's claim is that strategies can be explained and evaluated, not that a particular win rate is guaranteed.
 
-For the project's purpose, completed features, and evaluation limits, see the [project overview](docs/PROJECT_OVERVIEW.md). The original requirements are in [the CSE 499 specification](docs/requirements/CatanAI_Requirements_Specification.docx).
+For the project's purpose, completed features, and evaluation limits, see the [project overview](docs/PROJECT_OVERVIEW.md). The project requirements are in the [requirements specification](docs/requirements/CatanAI_Requirements_Specification.docx).
 
 ## Run the browser game locally
 
@@ -76,6 +76,6 @@ Benchmark scripts write generated JSON under the ignored `results/` directory. U
 - [Latest model comparison](docs/MODEL_IMPROVEMENT_REPORT.md) and [tournament matrix](docs/TOURNAMENT_MATRIX_REPORT.md): current broad comparisons.
 - [Adaptive router evaluation](docs/ADAPTIVE_ROUTER_REPORT.md): design and fresh-seed validation.
 - [Decision and engine notes](docs/STATE_API.md): Catanatron state, legal-action, and analyzer details.
-- [Requirements specification](docs/requirements/CatanAI_Requirements_Specification.docx): course requirements and demonstration criteria.
+- [Requirements specification](docs/requirements/CatanAI_Requirements_Specification.docx): project requirements and demonstration criteria.
 
 The remaining experiment reports in `docs/` document focused features such as opening placement, building goals, trading, discarding, roads, ports, and endgame planning. Their results are historical and should be read with the newer comparisons in mind.
