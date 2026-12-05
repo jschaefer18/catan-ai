@@ -17,7 +17,7 @@ class ResourcePlan:
     next_road: Action | None = None
 
 
-def fallback_plan(player, game):
+def fallback_plan(player, game, site_filter=None):
     """Prefer a productive settlement within three new roads, then a dev card.
 
     Reserve the entire road-plus-settlement cost, not just the first road.
@@ -42,6 +42,8 @@ def fallback_plan(player, game):
                                                        cutoff=min(3, pieces), weight='cost')
             legal = {tuple(sorted(e)) for e in board.buildable_edges(color)}
             for target in sorted(board.board_buildable_ids):
+                if site_filter is not None and not site_filter(target):
+                    continue
                 distance = distances.get(target, 0)
                 if distance < 1:
                     continue

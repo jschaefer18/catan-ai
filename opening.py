@@ -25,9 +25,10 @@ DEFAULT_OPENING_WEIGHTS = OpeningWeights()
 
 
 class OpeningScorer:
-    def __init__(self, catan_map, weights=None):
+    def __init__(self, catan_map, weights=None, resource_multipliers=None):
         self.map = catan_map
         self.weights = weights if weights is not None else DEFAULT_OPENING_WEIGHTS
+        self.resource_multipliers = resource_multipliers or {}
         self.supply = Counter()
         for tile in catan_map.land_tiles.values():
             if tile.resource is not None:
@@ -71,6 +72,7 @@ class OpeningScorer:
         existing = self.owned_production(board, color) if existing is None else existing
         production = self.map.node_production[node]
         weighted = sum(amount * self.scarcity[r] * DEMAND[r]
+                       * self.resource_multipliers.get(r, 1)
                        / (1 + self.weights.repeat_penalty * existing[r] / (6 * PIP))
                        for r, amount in production.items())
         diversity = self.weights.diversity_pips * PIP * sum(amount > 0 and existing[r] == 0

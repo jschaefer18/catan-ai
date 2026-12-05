@@ -1,6 +1,6 @@
 # Historical experiment notes
 
-These notes record the earlier experiments. Historical script names and commands refer to the original layout. Raw JSON files are now local files under `results/`; older scripts and snapshots are in the ignored `experiments/archive/` directory. Use the commands in the root README for the current layout.
+This file preserves the project's earlier milestone-by-milestone experiment log. Its commands, filenames, player behavior, and results describe the repository at those earlier stages; some commands and numbers are obsolete. For the current project scope and how to run the software, use the [README](../README.md) and [project overview](PROJECT_OVERVIEW.md). For current broad comparisons, use the [model improvement report](MODEL_IMPROVEMENT_REPORT.md), [tournament matrix](TOURNAMENT_MATRIX_REPORT.md), and [adaptive router report](ADAPTIVE_ROUTER_REPORT.md). Focused reports in `docs/` provide the authoritative details for their specific experiments.
 
 # Catan AI
 

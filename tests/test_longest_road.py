@@ -7,7 +7,7 @@ from catanatron import Color, Game, RandomPlayer
 from catanatron.models.board import STATIC_GRAPH
 from catanatron.models.enums import Action, ActionType, CITY, SETTLEMENT, WOOD, BRICK, RESOURCES
 from catanatron.models.decks import CITY_COST_FREQDECK, SETTLEMENT_COST_FREQDECK
-from catan_ai_player import CatanAIPlayer
+from catan_ai_player import CatanAIPlayer, RoadBaronPlayer
 from longest_road import road_income, road_plans, road_context, race_target, choose_race_road
 from development import choose_development
 
@@ -79,6 +79,13 @@ class LongestRoadTests(unittest.TestCase):
         with patch('longest_road.road_income', return_value=0):
             self.assertIsNone(self.choose())
             self.assertIsNotNone(road_context(self.player, self.game, self.actions(), free=True))
+
+    def test_road_baron_accepts_funded_race_with_low_income(self):
+        player = RoadBaronPlayer(Color.RED)
+        self.roads(3)
+        self.hand([2, 2, 0, 0, 0])
+        with patch('longest_road.road_income', return_value=0):
+            self.assertIsNotNone(road_context(player, self.game, self.actions()))
 
     def test_cannot_assume_two_roads_when_only_one_is_affordable(self):
         self.roads(3)

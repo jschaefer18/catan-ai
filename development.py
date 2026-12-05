@@ -44,7 +44,10 @@ def choose_development(player, game, actions):
             elif takes_army:
                 score = 90
             elif not before_roll and army_owner != color:
-                score = 15  # Build toward Largest Army without wasting a pre-roll choice.
+                # Specialists can raise this modest progress reward when they
+                # are willing to spend a Knight before it immediately takes
+                # Largest Army. Preserve the historical default for others.
+                score = getattr(player, 'knight_progress_score', 15)
         elif before_roll:
             continue  # Roll before taking resources that could be discarded on a seven.
         elif action.action_type == ActionType.PLAY_YEAR_OF_PLENTY:
@@ -86,6 +89,9 @@ def choose_purchase(player, game, actions, goal):
     if goal is None:
         return buy
     preserves_goal = all(a >= min(h, c) for a, h, c in zip(after, hand, goal))
+    if (not preserves_goal and hasattr(player, 'protect_purchase')
+            and player.protect_purchase(game, goal)):
+        return None
     if preserves_goal or player.development_purchase == 'eager':
         return buy
     if player.development_purchase == 'balanced':

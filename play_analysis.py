@@ -13,8 +13,10 @@ from catanatron.state_functions import (
     get_played_dev_cards, player_key,
 )
 from catan_ai_player import CatanAIPlayer
+from adaptive_player import AdaptiveCatanAIPlayer
 from fallback_planning import fallback_plan
 from catanatron.players.value import ValueFunctionPlayer
+from benchmarks.players.trade_aware_value import TradeAwareValuePlayer
 
 
 def readable(value):
@@ -59,7 +61,11 @@ def planning_context(player, game):
         return None
     goal = player.build_goal(game)
     if goal is not None:
-        return dict(building_goal=dict(zip(RESOURCES, goal)), reason=None, fallback=None)
+        route = player.expansion_plan(game, goal)
+        active = (dict(target=route.target, roads_needed=route.roads_needed,
+                       cost=dict(zip(RESOURCES, route.cost))) if route else None)
+        return dict(building_goal=dict(zip(RESOURCES, goal)), reason=None, fallback=None,
+                    competing_expansion=active)
     context = board_context(game, player.color)
     settlement_reason = ('all five settlement pieces used' if len(context['settlements']) >= 5
                          else 'no reachable settlement site')
@@ -107,6 +113,9 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
                    for r, nodes in game.state.board.map.port_nodes.items()]
     emit('Port access nodes: ' + str(board_ports))
     emit('Production below is nominal dice pips (36 × expected cards per roll), before robber effects.')
+    for actor in game.state.players:
+        if isinstance(actor, CatanAIPlayer):
+            emit(f'{actor.color.name} trading policy: {actor.trading_policy}')
     decisions = []
     stopped = False
     while game.winning_color() is None and game.state.num_turns < TURNS_LIMIT:
@@ -132,21 +141,38 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
         goal = planning['building_goal'] if planning else None
         # play_tick runs the actual decision, observer hooks, validation, and execution.
         chosen = []
+        port_values = []
+        winning_lines = []
+        discard_bundles = []
+        strategy_choices = []
         def decide_once(actor, current_game, actions):
             action = actor.decide(current_game, actions)
             chosen.append(action)
+            discard_bundles.append(getattr(actor, '_last_discard_bundle', None))
+            winning_lines.append([action_data(a) for a in getattr(actor, '_last_winning_plan', None) or ()])
+            strategy_choices.append(dict(
+                mode=getattr(actor, '_router_mode', None),
+                reason=getattr(actor, '_router_reason', None),
+            ))
+            port_values.append(actor.port_bonus(current_game, action.value)
+                if isinstance(actor, CatanAIPlayer) and action.action_type.name == 'BUILD_SETTLEMENT'
+                and not current_game.state.is_initial_build_phase else 0)
             return action
         record = game.play_tick(decide_fn=decide_once)
         after = snapshot(game)
         entry = dict(decision=len(decisions)+1, turn=turn, turn_owner=owner, phase=phase,
                      player_class=type(player).__name__, action=action_data(chosen[0]),
-                     resolved_action=action_data(record.action),
+                     strategy_mode=strategy_choices[0]['mode'],
+                     strategy_reason=strategy_choices[0]['reason'],
+                     resolved_action=action_data(record.action), port_bonus_pips=port_values[0], winning_plan=winning_lines[0], discard_trade_bundle=discard_bundles[0],
                      result=readable(record.result), before=before, after=after,
                      building_goal=goal, planning=planning,
                      listed_actions=[action_data(a) for a in options])
         decisions.append(entry)
         emit(f'\n[{entry["decision"]:04d}] Turn {turn} ({owner}) | {phase} | '
              f'{player.color.name} / {type(player).__name__}')
+        if entry['strategy_mode']:
+            emit(f'  Strategy mode: {entry["strategy_mode"]} — {entry["strategy_reason"]}')
         emit('  Hand before: ' + resources(before[player.color.name]['hand']))
         actor_state = before[player.color.name]
         emit(f'  Buildings: settlements={actor_state["settlements"]}, cities={actor_state["cities"]}; '
@@ -156,6 +182,10 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
              f'road pieces left: {actor_state["road_pieces_left"]}')
         if goal is not None:
             emit('  CatanAI building goal cost: ' + resources(goal))
+            active = planning.get('competing_expansion')
+            if active:
+                emit(f'  Selected expansion instead of city: target={active["target"]}; roads needed={active["roads_needed"]}')
+                emit('  Resource target: ' + resources(active['cost']))
         elif planning is not None:
             emit('  CatanAI building goal: none — ' + planning['reason'])
             plan = planning['fallback']
@@ -169,6 +199,14 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
             for action in options:
                 emit('    ' + action_text(action))
         emit('  Chosen: ' + action_text(chosen[0]))
+        bundle = discard_bundles[0]
+        if bundle:
+            emit(f'  Preserving trade bundle: {bundle["rate"]} {bundle["give"]} -> 1 {bundle["receive"]}, then building goal')
+        if winning_lines[0]:
+            emit('  Guaranteed winning line: ' + ' -> '.join(
+                action_text(a) for a in player._last_winning_plan))
+        if port_values[0] > 0:
+            emit(f'  Port contribution to site score: {port_values[0]:.2f} dice pips')
         if record.result is not None:
             emit('  Outcome: ' + str(readable(record.result)))
         for color, previous in before.items():
@@ -192,15 +230,22 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
     for color, values in final.items():
         emit(f'  {color}: {values["actual_vp"]} actual VP, {values["visible_vp"]} visible VP, '
              f'longest route={values["road_length"]}')
-    return dict(schema_version=2, seed=game.seed, board_tiles=board_map, board_ports=board_ports, status=status, winner=winner.name if winner else None,
+    return dict(schema_version=3, seed=game.seed, board_tiles=board_map, board_ports=board_ports, status=status, winner=winner.name if winner else None,
                 seats=[dict(color=p.color.name, player_class=type(p).__name__) for p in game.state.players],
+                adaptive_modes={p.color.name: dict(
+                    turns=dict(p._router_mode_counts), switches=p._router_switches)
+                    for p in game.state.players if isinstance(p, AdaptiveCatanAIPlayer)},
                 decisions=decisions, final=final)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--opponent', choices=('value', 'random', 'catan-ai'), default='value')
+    parser.add_argument('--player', choices=('catan-ai', 'adaptive'), default='catan-ai',
+                        help='Player used in RED.')
+    parser.add_argument('--opponent', choices=('value', 'random', 'catan-ai', 'adaptive', 'trade-aware'), default='value')
+    parser.add_argument('--trading-policy', choices=('legacy', 'bank-only', 'generous', 'adaptive'),
+                        default=CatanAIPlayer.trading_policy, help='Trading policy for RED only.')
     parser.add_argument('--step', action='store_true', help='Press Enter before each decision; q stops.')
     parser.add_argument('--show-options', action='store_true', help='Print the engine-listed legal choices.')
     parser.add_argument('--max-decisions', type=int, help='Stop after this many decisions.')
@@ -213,9 +258,15 @@ def main():
         parser.error('--json and --output must be different files')
     if args.step and not sys.stdin.isatty():
         parser.error('--step requires an interactive terminal')
-    opponent = {'value': ValueFunctionPlayer, 'random': RandomPlayer, 'catan-ai': CatanAIPlayer}[args.opponent]
-    game = Game([CatanAIPlayer(Color.RED)] + [opponent(c) for c in
+    opponent = {'value': ValueFunctionPlayer, 'random': RandomPlayer, 'catan-ai': CatanAIPlayer,
+                'adaptive': AdaptiveCatanAIPlayer, 'trade-aware': TradeAwareValuePlayer}[args.opponent]
+    focal = AdaptiveCatanAIPlayer if args.player == 'adaptive' else CatanAIPlayer
+    game = Game([focal(Color.RED)] + [opponent(c) for c in
                 (Color.BLUE, Color.WHITE, Color.ORANGE)], seed=args.seed)
+    red_player = next(p for p in game.state.players if p.color == Color.RED)
+    red_player.trading_policy = args.trading_policy
+    for expert in getattr(red_player, '_experts', {}).values():
+        expert.trading_policy = args.trading_policy
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('w') as log:
         def emit(line):

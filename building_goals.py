@@ -69,6 +69,18 @@ def rank_goals(player, game, targets=None):
                 # A bounded relative delay estimate, not a forecast of turns.
                 delay = sum(n / (1 + income[r]) for r, n in zip(RESOURCES, shortages))
                 score = benefit / (1 + 3 * delay)
+            elif player.goal_policy == 'city_army':
+                # Preserve early settlement expansion; later, invest in strong
+                # city sites that compound the army/development economy.
+                city_bias = getattr(player, 'city_goal_multiplier', 1.5)
+                owned_settlements = len(state.buildings_by_color[player.color][SETTLEMENT])
+                min_settlements = getattr(player, 'city_min_settlements', 3)
+                min_city_pips = getattr(player, 'city_min_production_pips', 5)
+                if (kind == CITY and (owned_settlements >= min_settlements
+                        or len(targets.get(SETTLEMENT, ())) == 0)
+                        and pips >= min_city_pips):
+                    benefit *= city_bias
+                score = benefit / (1 + missing)
             else:
                 score = benefit / (1 + missing)
             ranked.append(BuildingGoal(kind, node, missing, pips, score))

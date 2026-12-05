@@ -9,6 +9,7 @@ from catanatron.models.decks import SETTLEMENT_COST_FREQDECK
 class TradingTests(unittest.TestCase):
     def setUp(self):
         self.player = CatanAIPlayer(Color.RED)
+        self.player.trading_policy = 'legacy'
 
     def game(self, hand):
         return SimpleNamespace(id='test', state=SimpleNamespace(num_turns=1,

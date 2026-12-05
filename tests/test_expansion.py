@@ -12,6 +12,14 @@ from catanatron.models.decks import SETTLEMENT_COST_FREQDECK, CITY_COST_FREQDECK
 
 
 class ExpansionTests(unittest.TestCase):
+    def setUp(self):
+        endgame = patch.object(CatanAIPlayer, 'endgame_finisher', False)
+        endgame.start()
+        self.addCleanup(endgame.stop)
+        policy = patch.object(CatanAIPlayer, 'strategic_planning', False)
+        policy.start()
+        self.addCleanup(policy.stop)
+
     def fixture(self):
         graph = STATIC_GRAPH.subgraph(range(54))
         target = next(n for n, d in nx.single_source_shortest_path_length(graph, 0).items() if d == 3)

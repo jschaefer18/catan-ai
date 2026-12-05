@@ -16,7 +16,8 @@ class HeuristicTests(unittest.TestCase):
         actions = [Action(Color.RED, ActionType.BUILD_SETTLEMENT, n) for n in (1, 2)]
         self.assertEqual(player.decide(game, actions), actions[1])
         actions.append(Action(Color.RED, ActionType.BUILD_SETTLEMENT, 3))
-        self.assertEqual(player.decide(game, actions), actions[2])
+        # Missing ore now outweighs still more wood production.
+        self.assertEqual(player.decide(game, actions), actions[1])
 
     def test_game_actions_legal(self):
         game = Game([CatanAIPlayer(Color.RED), RandomPlayer(Color.BLUE),

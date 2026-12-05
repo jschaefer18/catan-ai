@@ -100,15 +100,17 @@ class FallbackTests(unittest.TestCase):
         self.board.buildable_edges_cache.clear()
         self.assertEqual(fallback_plan(self.player, self.game).kind, 'development_card')
 
-    def test_existing_building_goal_keeps_resource_priority(self):
+    def test_funded_building_keeps_resource_priority(self):
         self.board.buildings[0] = (Color.RED, SETTLEMENT)
         self.game.state.buildings_by_color[Color.RED][CITY] = []
         self.game.state.buildings_by_color[Color.RED][SETTLEMENT] = [0]
+        self.hand([0, 0, 0, 2, 3])
         with patch('catan_ai_player.fallback_plan') as fallback:
             self.assertEqual(self.player.resource_goal(self.game), self.player.build_goal(self.game))
             fallback.assert_not_called()
 
     def test_discard_protects_fallback_card_resources(self):
+        self.player.trade_aware_discards = False
         self.board.board_buildable_ids.clear()
         self.hand([0, 5, 1, 1, 1])
         from catanatron.models.enums import Action

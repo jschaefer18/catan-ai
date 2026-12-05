@@ -14,6 +14,7 @@ from discarding import choose_discard
 class DiscardTests(unittest.TestCase):
     def setUp(self):
         self.player = CatanAIPlayer(Color.RED)
+        self.player.trade_aware_discards = False
         fallback = patch('catan_ai_player.fallback_plan', return_value=None)
         fallback.start()
         self.addCleanup(fallback.stop)

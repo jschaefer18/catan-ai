@@ -5,6 +5,34 @@ from catanatron.models.enums import ActionType, CITY, RESOURCES
 from catanatron.state_functions import get_player_freqdeck
 
 
+def trade_bundle(player, game, hand, goal, income):
+    """Reserve a goal plus one bank exchange that fits after all discards."""
+    if goal is None:
+        return None
+    state = game.state
+    remaining = state.discard_counts[state.color_to_index[player.color]]
+    keep = sum(hand) - remaining
+    if remaining <= 0 or sum(goal) > keep or all(h >= c for h, c in zip(hand, goal)):
+        return None
+    ports = state.board.get_player_port_resources(player.color)
+    candidates = []
+    for receive, resource in enumerate(RESOURCES):
+        if hand[receive] >= goal[receive] or state.resource_freqdeck[receive] <= 0:
+            continue
+        for give, offered in enumerate(RESOURCES):
+            if give == receive:
+                continue
+            rate = 2 if offered in ports else (3 if None in ports else 4)
+            reserve = list(goal)
+            reserve[receive] -= 1
+            reserve[give] += rate
+            if sum(reserve) <= keep and all(h >= c for h, c in zip(hand, reserve)):
+                rank = (-sum(reserve), income[offered], hand[give], -give, -receive)
+                candidates.append((rank, dict(reserve=reserve, give=offered,
+                                              receive=resource, rate=rate)))
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
 def choose_discard(player, game, actions):
     candidates = [a for a in actions if a.action_type == ActionType.DISCARD_RESOURCE]
     if not candidates:
@@ -22,6 +50,12 @@ def choose_discard(player, game, actions):
         if owner == player.color:
             for resource, amount in board.map.node_production[node].items():
                 income[resource] += amount * (2 if kind == CITY else 1)
+
+    if getattr(player, 'trade_aware_discards', False):
+        bundle = trade_bundle(player, game, hand, goal, income)
+        player._last_discard_bundle = bundle
+        if bundle is not None:
+            reserve = bundle['reserve']
 
     def score(action):
         index = RESOURCES.index(action.value)

@@ -10,7 +10,7 @@ from catanatron import Color, Game
 from catanatron.game import is_valid_action
 from catanatron.players.value import ValueFunctionPlayer
 from catanatron.state_functions import get_actual_victory_points, get_largest_army
-from catan_ai_player import CatanAIPlayer
+from benchmarks.players.before_trading import CatanAIPlayer
 from benchmarks.players.before_no_goal import CatanAIPlayer as BeforeRoadStrategy
 from benchmarks.evaluate import ActionCounts
 from benchmarks.development import summarize

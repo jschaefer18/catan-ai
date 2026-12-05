@@ -73,7 +73,8 @@ def road_context(player, game, actions, free=False):
     # Free roads need no recurring income; paid pursuit needs both resources.
     winning = (board.road_color != color and
                get_actual_victory_points(game.state, color) + 2 >= game.vps_to_win)
-    if not free and not winning and road_income(board, color) < 3:
+    minimum_income = getattr(player, 'road_race_min_income', 3)
+    if not free and not winning and road_income(board, color) < minimum_income:
         return None
     key = f'P{game.state.color_to_index[color]}'
     pieces = game.state.player_state[f'{key}_ROADS_AVAILABLE']
@@ -120,7 +121,9 @@ def choose_race_road(player, game, actions, goal, expansion_scores):
         captures = game.state.board.road_color != player.color and plan.takes_award
         # A fully affordable capture may spend building reservations. Otherwise
         # use only surplus and do not divert wood/brick from a settlement.
-        if not captures and (surplus < plan.steps or road_income(game.state.board, player.color) < 3):
+        minimum_income = getattr(player, 'road_race_min_income', 3)
+        if not captures and (surplus < plan.steps or
+                             road_income(game.state.board, player.color) < minimum_income):
             continue
         if game.state.board.road_color == player.color and plan.length < target:
             continue

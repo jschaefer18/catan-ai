@@ -17,6 +17,11 @@ from benchmarks.players.before_goals import CatanAIPlayer as BeforeGoalsPlayer
 from benchmarks.players.before_discard import CatanAIPlayer as BeforeDiscardPlayer
 from benchmarks.players.before_longest_road import CatanAIPlayer as BeforeRoadStrategyPlayer
 from benchmarks.players.before_no_goal import CatanAIPlayer as BeforeNoGoalPlayer
+from benchmarks.players.before_trading import CatanAIPlayer as BeforeTradingPlayer
+from benchmarks.players.before_bottlenecks import CatanAIPlayer as BeforeBottlenecksPlayer
+from benchmarks.players.before_ports import CatanAIPlayer as BeforePortsPlayer
+from benchmarks.players.before_endgame import CatanAIPlayer as BeforeEndgamePlayer
+from benchmarks.players.before_trade_discards import CatanAIPlayer as BeforeTradeDiscardsPlayer
 
 
 class ActionCounts(GameAccumulator):
@@ -51,7 +56,7 @@ def main():
     parser.add_argument('--games', type=int, default=100)
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--opponent', choices=['value', 'random'], default='value')
-    parser.add_argument('--baseline', choices=['original', 'before-roads', 'before-development', 'before-goals', 'before-discard', 'before-longest-road', 'before-no-goal'], default='before-no-goal')
+    parser.add_argument('--baseline', choices=['original', 'before-roads', 'before-development', 'before-goals', 'before-discard', 'before-longest-road', 'before-no-goal', 'before-trading', 'before-bottlenecks', 'before-ports', 'before-endgame', 'before-trade-discards'], default='before-trade-discards')
     parser.add_argument('--output', type=Path, default=Path('results/evaluation.json'))
     args = parser.parse_args()
     if args.games < 1:
@@ -61,7 +66,9 @@ def main():
                 'before-development': BeforeDevelopmentPlayer,
                 'before-goals': BeforeGoalsPlayer, 'before-discard': BeforeDiscardPlayer,
                 'before-longest-road': BeforeRoadStrategyPlayer,
-                'before-no-goal': BeforeNoGoalPlayer}[args.baseline]
+                'before-no-goal': BeforeNoGoalPlayer, 'before-trading': BeforeTradingPlayer,
+                'before-bottlenecks': BeforeBottlenecksPlayer, 'before-ports': BeforePortsPlayer, 'before-endgame': BeforeEndgamePlayer,
+                'before-trade-discards': BeforeTradeDiscardsPlayer}[args.baseline]
     report = {name: evaluate(cls, opponent, args.games, args.seed)
               for name, cls in [('baseline', baseline), ('current', CatanAIPlayer)]}
     report['metadata'] = dict(opponent=args.opponent, baseline=args.baseline,
