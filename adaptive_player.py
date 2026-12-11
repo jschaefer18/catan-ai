@@ -1,9 +1,10 @@
 """Situation-based router that delegates turns to the existing Catan AI models."""
 from collections import Counter
 
-from catanatron.models.enums import ActionType, CITY, RESOURCES, SETTLEMENT
+from catanatron.models.enums import ActionType, CITY, KNIGHT, RESOURCES, SETTLEMENT
 from catanatron.state_functions import (
-    get_actual_victory_points, get_player_freqdeck,
+    get_actual_victory_points, get_dev_cards_in_hand, get_largest_army,
+    get_played_dev_cards, get_player_freqdeck, player_key,
 )
 
 from building_goals import available_targets
@@ -86,9 +87,41 @@ class AdaptiveCatanAIPlayer(CatanAIPlayer):
             return False
         own, target, plans = context
         board = game.state.board
+        best_length = max((plan.length for plan in plans.values()), default=own)
         if board.road_color == self.color:
-            return target <= own + 1
-        return any(plan.takes_award for plan in plans.values())
+            rival = max((length for color, length in board.road_lengths.items()
+                         if color != self.color), default=0)
+            return rival >= own - 2 and best_length > own
+        # Route into the road specialist when a legal one- or two-road plan
+        # brings the award within two more roads, not only on an instant grab.
+        return target - best_length <= 2
+
+    def _army_opportunity(self, game, actions):
+        state = game.state
+        own_knights = get_played_dev_cards(state, self.color, KNIGHT)
+        owner, largest_size = get_largest_army(state)
+        if owner == self.color:
+            rival_size = max((get_played_dev_cards(state, color, KNIGHT)
+                              for color in state.colors if color != self.color), default=0)
+            if rival_size < own_knights - 2:
+                return False
+            target = own_knights + 1
+        else:
+            target = max(3, largest_size + 1 if owner is not None else 3)
+        gap = max(0, target - own_knights)
+        if gap > 2:
+            return False
+
+        can_play_knight = any(a.action_type == ActionType.PLAY_KNIGHT_CARD for a in actions)
+        knights_in_hand = get_dev_cards_in_hand(state, self.color, KNIGHT)
+        can_buy_knight = (
+            any(a.action_type == ActionType.BUY_DEVELOPMENT_CARD for a in actions)
+            and KNIGHT in state.development_listdeck
+        )
+        available_knights = knights_in_hand + int(can_buy_knight)
+        return (can_play_knight and own_knights + 1 >= target) or (
+            available_knights > 0 and available_knights >= gap
+        )
 
     def _city_opportunity(self, game):
         state = game.state
@@ -152,7 +185,9 @@ class AdaptiveCatanAIPlayer(CatanAIPlayer):
         if get_actual_victory_points(game.state, self.color) >= game.vps_to_win - 2:
             return 'balanced', 'Near the win; keep the balanced endgame priorities.'
         if self._road_opportunity(game, actions):
-            return 'road_baron', 'A Longest Road capture or one-road defense is currently feasible.'
+            return 'road_baron', 'A close Longest Road race can be advanced or defended with the current road plan.'
+        if self._army_opportunity(game, actions):
+            return 'city_army', 'A Knight can claim or defend Largest Army, or the next Knight is within reach.'
         if self._city_opportunity(game):
             return 'city_army', 'A productive city is the best reachable building goal.'
         if self._expansion_opportunity(game):
@@ -172,6 +207,11 @@ class AdaptiveCatanAIPlayer(CatanAIPlayer):
                 self._router_switches += 1
             self._router_mode_counts[self._router_mode] += 1
             self._router_evaluated_turn = game.state.num_turns
+        # Keep the selected public-state profile in the saved game document so
+        # the web client can explain the adaptive model's current choice.
+        player_state_key = player_key(game.state, self.color)
+        game.state.player_state[f"{player_state_key}_ADAPTIVE_PROFILE"] = self._router_mode
+        game.state.player_state[f"{player_state_key}_ADAPTIVE_REASON"] = self._router_reason
         expert = self._experts[self._router_mode]
         action = expert.decide(game, playable_actions)
         self._last_discard_bundle = getattr(expert, '_last_discard_bundle', None)

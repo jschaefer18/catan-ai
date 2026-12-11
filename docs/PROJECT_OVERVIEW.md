@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Catan AI is a BYU-Idaho CSE 499 senior project about building and evaluating a custom *Settlers of Catan* player. It demonstrates how a hand-built, explainable strategy can make decisions in a complete game, how those decisions can be inspected, and how strategy changes can be compared through repeatable simulation.
+Catan AI is a project about building and evaluating a custom *Settlers of Catan* player. It demonstrates how a hand-built, explainable strategy can make decisions in a complete game, how those decisions can be inspected, and how strategy changes can be compared through repeatable simulation.
 
 The project uses [Catanatron](https://github.com/bcollazo/catanatron) for the rules, legal actions, and game state. The project code supplies the strategy, analysis and evaluation tools, and a browser interface for human play. The browser sends actions to a local Python/Flask server; the server asks Catanatron to validate and apply them. The web interface does not implement a second set of Catan rules.
 
@@ -25,7 +25,7 @@ Python command-line tools run complete games, capture decision traces, and compa
 
 ### Browser play
 
-The React/Vite client provides human-versus-AI games and a spectator mode for four AI players. It shows the board, current game controls, player model and color, and trade contents. A local Flask server hosts the Catanatron web API, registers the project players, and stores browser-game state in a local SQLite database under ignored `results/`.
+The React/Vite client provides human-versus-AI games and a spectator mode where users choose two to four AI players and their models. Spectator speed is adjustable without interrupting the controls. The interface shows player model and color, trade contents, distinct settlement and city markers, award points, and end-of-game victory-point card totals. A local Flask server hosts the Catanatron web API, registers the project players, and stores browser-game state in a local SQLite database under ignored `results/`.
 
 ## Architecture
 
@@ -62,8 +62,8 @@ The project's measurable outcome is an explainable player and a working evaluati
 
 1. Start the Flask API and React app using the instructions in the [root README](../README.md).
 2. Play a browser game against the Balanced Catan AI and identify the player colors and models. Inspect an incoming trade before accepting or rejecting it.
-3. Start a four-AI spectator game and pause, resume, or change the turn speed.
+3. Start a spectator game with two to four selected AI models; pause, resume, or change the turn speed.
 4. Run `play_analysis.py` with a fixed seed to inspect a full game's decisions and outcomes.
 5. Use one of the paired benchmark reports to explain what was compared, what the uncertainty allows us to conclude, and why the default strategy was retained.
 
-The course-level requirements and their individual success criteria are in the [requirements specification](requirements/CatanAI_Requirements_Specification.docx).
+The course-level requirements and their individual success criteria are in the [requirements specification](requirements/CatanAI_Requirements_Specification.docx). The [verification snapshot](REQUIREMENTS_VERIFICATION.md) maps those criteria to code, checks, and remaining demo evidence.

@@ -14,9 +14,11 @@ action.
 The router uses public state and applies this priority:
 
 1. Use Balanced within two points of victory.
-2. Use Road Baron when a Longest Road capture or one-road defense is feasible.
-3. Use City and Army after three settlements when a five-pip city is within
-   four missing cards.
+2. Use Road Baron when a legal road plan can bring the player within two roads
+   of capturing Longest Road or defending the current award.
+3. Use City and Army when a city is within four missing cards, or when the
+   player can make progress in the Largest Army race with a knight in hand or
+   a knight card they can buy.
 4. Use Frontier Builder before three settlements when a five-pip settlement
    is reachable directly or within three roads.
 5. Use Harbor Trader when its matching 2:1 port is nearby and its resource has
@@ -24,7 +26,29 @@ The router uses public state and applies this priority:
 6. Use Balanced when no specialist condition applies.
 
 The analyzer records each selected mode and its reason. The web app offers
-**Adaptive Catan AI** as a selectable opponent.
+**Adaptive Catan AI** as a selectable opponent. A route unit test covers
+Longest Road pressure, Largest Army progress, and unrelated states. The
+Largest Army trigger makes the opportunity visible to the router; it does not
+guarantee that a development-card purchase or award will be strategically
+profitable.
+
+## Follow-up route check
+
+After broadening the road and army triggers, a fresh 960-game paired comparison
+used seeds 32000–32039 with the same seat-order blocking method described
+below. Balanced won 337 games (35.10%) and Adaptive won 331 (34.48%). The
+paired win-rate change was -0.63 percentage points (95% block interval
+-2.84 to +1.59); average VP changed by -0.018 (95% block interval -0.116 to
++0.081). No games hit the turn limit. The router selected Road Baron more
+often than in its initial screen (2,217 turns) and selected City and Army
+3,536 times. This confirms the added routes are exercised, while the outcome
+comparison still does not establish an Adaptive advantage.
+
+A separate 200-game two-player route comparison produced 104 wins for each
+version and nearly identical average VP (8.09 old route, 8.08 updated route).
+The updated router selected Road Baron 757 times versus 136 for the previous
+route. Treat this as a route-behavior check, not evidence of a performance
+gain.
 
 ## Paired evaluation
 
@@ -64,6 +88,8 @@ PYTHONHASHSEED=0 .venv/bin/python -m benchmarks.adaptive_comparison \
   --repeats 2 --seed 30000 --output results/adaptive-comparison.json
 PYTHONHASHSEED=0 .venv/bin/python -m benchmarks.adaptive_comparison \
   --repeats 2 --seed 31000 --output results/adaptive-comparison-validation.json
+PYTHONHASHSEED=0 .venv/bin/python -m benchmarks.adaptive_comparison \
+  --repeats 2 --seed 32000 --output results/adaptive-comparison-followup.json
 ```
 
 Raw paired game records are saved under ignored `results/`.

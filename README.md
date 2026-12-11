@@ -10,11 +10,11 @@ The project also includes:
 
 - A command-line game runner and decision analyzer that records what each player did and what changed.
 - Reproducible simulation and comparison scripts for evaluating the default AI, retained baselines, and specialist strategies.
-- A React/Vite browser interface backed by a local Flask server. The browser lets a person play, watch four AIs, and see player names, colors, and trade contents. The server uses Catanatron's game state and rules.
+- A React/Vite browser interface backed by a local Flask server. The browser lets a person play, choose two to four AI models to watch, adjust spectator speed, inspect trade offers, and review final scores including revealed victory-point cards. The server uses Catanatron's game state and rules.
 
 The default player is a hand-built heuristic, not a trained machine-learning model. The optional **Adaptive Catan AI** switches between existing strategy profiles using public game conditions; it remains experimental because fresh-seed evaluation has not shown a reliable improvement over the balanced player. The latest candidate screen likewise did not establish a general win-rate or point gain. The project's claim is that strategies can be explained and evaluated, not that a particular win rate is guaranteed.
 
-For the project's purpose, completed features, and evaluation limits, see the [project overview](docs/PROJECT_OVERVIEW.md). The project requirements are in the [requirements specification](docs/requirements/CatanAI_Requirements_Specification.docx).
+For the project's purpose, completed features, and evaluation limits, see the [project overview](docs/PROJECT_OVERVIEW.md). The current requirement-by-requirement status and evidence gaps are in the [requirements verification snapshot](docs/REQUIREMENTS_VERIFICATION.md); the full requirements are in the [requirements specification](docs/requirements/CatanAI_Requirements_Specification.docx).
 
 ## Run the browser game locally
 
@@ -75,6 +75,7 @@ Benchmark scripts write generated JSON under the ignored `results/` directory. U
 - [Experiment index](docs/EXPERIMENT_HISTORY.md): chronology and links to strategy evaluations.
 - [Latest model comparison](docs/MODEL_IMPROVEMENT_REPORT.md) and [tournament matrix](docs/TOURNAMENT_MATRIX_REPORT.md): current broad comparisons.
 - [Adaptive router evaluation](docs/ADAPTIVE_ROUTER_REPORT.md): design and fresh-seed validation.
+- [Requirements verification](docs/REQUIREMENTS_VERIFICATION.md): current implementation evidence and remaining demonstration gaps.
 - [Decision and engine notes](docs/STATE_API.md): Catanatron state, legal-action, and analyzer details.
 - [Requirements specification](docs/requirements/CatanAI_Requirements_Specification.docx): project requirements and demonstration criteria.
 

@@ -37,6 +37,30 @@ def action_text(action):
     return action.action_type.name + (f' {value}' if value is not None else '')
 
 
+def setup_settlement_scores(player, game, actions):
+    """Explain each legal opening settlement score for the analyzer transcript."""
+    if not isinstance(player, CatanAIPlayer) or not game.state.is_initial_build_phase:
+        return []
+    scorer = getattr(player, '_opening', None)
+    if scorer is None:
+        return []
+    candidates = []
+    for action in actions:
+        if action.action_type.name != 'BUILD_SETTLEMENT':
+            continue
+        components = scorer.components(game.state.board, player.color, action.value)
+        score = scorer.settlement_score(game.state.board, player.color, action.value)
+        candidates.append(dict(
+            node=action.value,
+            score=score,
+            weighted_production=components['weighted_production'],
+            diversity=components['diversity'],
+            port=components['port'] + components.get('target_port', 0),
+            second_pick_lookahead=score - components['total'],
+        ))
+    return candidates
+
+
 def board_context(game, color):
     state, board = game.state, game.state.board
     production = {resource: 0.0 for resource in RESOURCES}
@@ -145,7 +169,9 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
         winning_lines = []
         discard_bundles = []
         strategy_choices = []
+        settlement_scores = []
         def decide_once(actor, current_game, actions):
+            settlement_scores.extend(setup_settlement_scores(actor, current_game, actions))
             action = actor.decide(current_game, actions)
             chosen.append(action)
             discard_bundles.append(getattr(actor, '_last_discard_bundle', None))
@@ -167,12 +193,34 @@ def play_analysis(game, emit=print, *, show_options=False, step=False, max_decis
                      resolved_action=action_data(record.action), port_bonus_pips=port_values[0], winning_plan=winning_lines[0], discard_trade_bundle=discard_bundles[0],
                      result=readable(record.result), before=before, after=after,
                      building_goal=goal, planning=planning,
+                     settlement_scores=settlement_scores,
                      listed_actions=[action_data(a) for a in options])
         decisions.append(entry)
         emit(f'\n[{entry["decision"]:04d}] Turn {turn} ({owner}) | {phase} | '
              f'{player.color.name} / {type(player).__name__}')
         if entry['strategy_mode']:
             emit(f'  Strategy mode: {entry["strategy_mode"]} — {entry["strategy_reason"]}')
+        if settlement_scores:
+            selected_node = chosen[0].value if chosen[0].action_type.name == 'BUILD_SETTLEMENT' else None
+            best_score = max(candidate['score'] for candidate in settlement_scores)
+            ranked_candidates = sorted(
+                settlement_scores, key=lambda item: (-item['score'], item['node']))
+            shown_candidates = ranked_candidates[:5]
+            if (selected_node is not None and
+                    all(candidate['node'] != selected_node for candidate in shown_candidates)):
+                shown_candidates.append(next(
+                    candidate for candidate in ranked_candidates
+                    if candidate['node'] == selected_node))
+            emit(f'  Top opening settlement candidates ({len(shown_candidates)} shown of '
+                 f'{len(settlement_scores)} legal; score = production + diversity + port + pair lookahead):')
+            for candidate in shown_candidates:
+                selected = candidate['node'] == selected_node
+                marker = ' [SELECTED; HIGHEST]' if selected and candidate['score'] == best_score else (
+                    ' [SELECTED]' if selected else '')
+                emit(f'    Node {candidate["node"]}: {candidate["score"]:.3f} '
+                     f'(production {candidate["weighted_production"]:.3f} + '
+                     f'diversity {candidate["diversity"]:.3f} + port {candidate["port"]:.3f} + '
+                     f'pair lookahead {candidate["second_pick_lookahead"]:.3f}){marker}')
         emit('  Hand before: ' + resources(before[player.color.name]['hand']))
         actor_state = before[player.color.name]
         emit(f'  Buildings: settlements={actor_state["settlements"]}, cities={actor_state["cities"]}; '

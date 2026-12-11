@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowRightLeft, Check, ChevronDown, Compass, Eye, Leaf, LoaderCircle, Pause, Play, Ship, Sparkles, Swords, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowRightLeft, Check, ChevronDown, Compass, Eye, Leaf, LoaderCircle, Pause, Play, Ship, Sparkles, Swords, Users } from "lucide-react";
 
 type PlayerOption = { key: string; name: string; description?: string; is_bot: boolean };
-type GamePlayer = { color: string; key: string; name: string; is_bot: boolean };
+type GamePlayer = { color: string; key: string; name: string; is_bot: boolean; final_victory_points?: number | null; final_victory_point_cards?: number | null };
 type Seat = { kind: "human" | "ai"; aiKey: string };
 type GameAction = [string, string, unknown];
 type BoardTile = { coordinate: [number, number, number]; tile: { type: string; id?: number; number?: number | null; resource?: string | null; direction?: string } };
 type GameNode = { id: number; tile_coordinate: [number, number, number]; direction: string; building: string | null; color: string | null };
 type GameEdge = { id: [number, number]; tile_coordinate: [number, number, number]; direction: string; color: string | null };
-type GameView = { tiles: BoardTile[]; nodes: Record<string, GameNode>; edges: GameEdge[]; current_color: string; current_prompt: string; current_playable_actions: GameAction[]; bot_colors: string[]; colors: string[]; player_state: Record<string, number | boolean>; longest_roads_by_player?: Record<string, number>; robber_coordinate: [number, number, number]; current_trade: number[]; winning_color: string | null; num_turns: number };
+type GameView = { tiles: BoardTile[]; nodes: Record<string, GameNode>; edges: GameEdge[]; current_color: string; current_prompt: string; current_playable_actions: GameAction[]; bot_colors: string[]; colors: string[]; player_state: Record<string, number | boolean | string>; longest_roads_by_player?: Record<string, number>; robber_coordinate: [number, number, number]; current_trade: number[]; winning_color: string | null; num_turns: number };
 const tones = ["#bd6547", "#4d8190", "#e87524", "#71865c"];
 const colorTones: Record<string, string> = { RED: "#bd6547", BLUE: "#4d8190", ORANGE: "#e87524", WHITE: "#89908a" };
-const resourceColors: Record<string, string> = { WOOD: "#839b72", BRICK: "#bb8162", SHEEP: "#9daf7a", WHEAT: "#d2bc79", ORE: "#82939a" };
+const resourceColors: Record<string, string> = { WOOD: "#748b60", BRICK: "#bb8162", SHEEP: "#b7cf8d", WHEAT: "#d2bc79", ORE: "#82939a" };
+const adaptiveProfileNames: Record<string, string> = { balanced: "Balanced", city_army: "City & Army", harbor_trader: "Harbor Trader", road_baron: "Road Baron", frontier_builder: "Frontier Builder" };
 
 const demoPlayers: PlayerOption[] = [
   { key: "HUMAN", name: "You", is_bot: false },
@@ -34,11 +35,13 @@ function App() {
   const [buildMode, setBuildMode] = useState<"BUILD_ROAD" | "BUILD_SETTLEMENT" | "BUILD_CITY" | null>(null);
   const [simulationMode, setSimulationMode] = useState(() => sessionStorage.getItem("settlers-simulation-mode") === "true");
   const [simulationRunning, setSimulationRunning] = useState(false);
-  const [simulationDelay, setSimulationDelay] = useState(1200);
+  const [simulationDelay, setSimulationDelay] = useState(1000);
+  const [spectatorSetup, setSpectatorSetup] = useState(false);
   const [humanName, setHumanName] = useState(() => sessionStorage.getItem("settlers-player-name") ?? "You");
   const [gamePlayers, setGamePlayers] = useState<GamePlayer[]>([]);
   const simulationGeneration = useRef(0);
-  const simulationDelayRef = useRef(1200);
+  const simulationDelayRef = useRef(1000);
+  const simulationWait = useRef<{ timer: number; finish: () => void } | null>(null);
   const skipGameLoad = useRef<string | null>(null);
 
   useEffect(() => {
@@ -71,9 +74,23 @@ function App() {
   const aiPlayers = players.filter((player) => player.is_bot);
   const setCount = (count: number) => setSeats((previous) => {
     const next: Seat[] = Array.from({ length: count }, (_, index): Seat => previous[index] ?? { kind: "ai", aiKey: aiPlayers[0]?.key ?? "CATAN_AI" });
+    if (spectatorSetup) return next.map((seat) => ({ ...seat, kind: "ai" }));
     next[0] = { ...next[0], kind: "human" };
     return next;
   });
+
+  function openHumanSetup() {
+    setSpectatorSetup(false);
+    setSeats((previous) => previous.map((seat, index) => index === 0 ? { ...seat, kind: "human" } : seat));
+    setScreen("setup");
+  }
+
+  function openSpectatorSetup() {
+    setSpectatorSetup(true);
+    const defaults = ["CATAN_AI", "ADAPTIVE_AI", "ROAD_BARON", "CATANATRON"];
+    setSeats(defaults.map((key) => ({ kind: "ai", aiKey: aiPlayers.some((player) => player.key === key) ? key : aiPlayers[0]?.key ?? "CATAN_AI" })));
+    setScreen("setup");
+  }
 
   async function submitAction(action?: GameAction) {
     if (!gameId || loading) return;
@@ -99,6 +116,10 @@ function App() {
         ticks += 1;
       }
       setGameView(view);
+      if (view.winning_color) {
+        const response = await fetch(`/api/games/${gameId}/players`);
+        if (response.ok) setGamePlayers(await response.json() as GamePlayer[]);
+      }
       setBuildMode(null);
       if (ticks === 300 && view.bot_colors.includes(view.current_color)) setError("The AI turn took too long. Try again in a moment.");
     } catch (reason) {
@@ -121,7 +142,7 @@ function App() {
   }
 
   async function startSimulation() {
-    await createGame(["CATAN_AI", "CITY_ARMY", "ROAD_BARON", "HARBOR_TRADER"], true);
+    await createGame(seats.map((seat) => seat.aiKey), true);
   }
 
   async function createGame(playerSpecs: string[], watchAIs = false) {
@@ -194,8 +215,12 @@ function App() {
           throw new Error("This AI turn took too many actions. Pause the simulation and try a new game.");
         }
         setGameView(view);
-        if (view.winning_color) break;
-        await new Promise((resolve) => window.setTimeout(resolve, simulationDelayRef.current));
+        if (view.winning_color) {
+          const response = await fetch(`/api/games/${id}/players`);
+          if (response.ok) setGamePlayers(await response.json() as GamePlayer[]);
+          break;
+        }
+        await waitForSimulationTurn();
       }
     } catch (reason) {
       if (simulationGeneration.current === generation) {
@@ -211,6 +236,10 @@ function App() {
 
   function pauseSimulation() {
     simulationGeneration.current += 1;
+    if (simulationWait.current) {
+      window.clearTimeout(simulationWait.current.timer);
+      simulationWait.current.finish();
+    }
     setSimulationRunning(false);
   }
 
@@ -221,20 +250,34 @@ function App() {
   function chooseSimulationDelay(delay: number) {
     simulationDelayRef.current = delay;
     setSimulationDelay(delay);
+    if (simulationWait.current) {
+      window.clearTimeout(simulationWait.current.timer);
+      simulationWait.current.timer = window.setTimeout(simulationWait.current.finish, delay);
+    }
+  }
+
+  function waitForSimulationTurn() {
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        simulationWait.current = null;
+        resolve();
+      };
+      simulationWait.current = { timer: window.setTimeout(finish, simulationDelayRef.current), finish };
+    });
   }
 
   return <main className="site-shell">
     <header className="topbar">
       <a className="brand" href="#top" onClick={() => setScreen("home")}><span className="brand-mark"><Compass size={19} /></span><span>SETTLERS<small>CATAN AI PROJECT</small></span></a>
       <nav><a href="#how-it-works">How to play</a><a href="#about">The project</a></nav>
-      <button className="nav-cta" onClick={() => setScreen("setup")}>Start a game <ArrowRight size={16}/></button>
+      <button className="nav-cta" onClick={openHumanSetup}>Start a game <ArrowRight size={16}/></button>
     </header>
 
     {screen === "game" ? <section className="game-page">
       <button className="back-link" onClick={() => { pauseSimulation(); sessionStorage.removeItem("settlers-current-game"); sessionStorage.removeItem("settlers-simulation-mode"); setScreen("setup"); setGameId(""); setGameView(null); setSimulationMode(false); }}><ArrowLeft size={16}/> Back to setup</button>
-      <div className="setup-heading"><div className="eyebrow"><span/> {gameView?.winning_color ? "THE GAME IS COMPLETE" : simulationMode ? "LIVE AI MATCH" : "THE ISLAND IS READY"}</div><h1>{gameView ? gameView.winning_color ? `${gameView.winning_color} wins.` : gameTitle(gameView.current_prompt) : "The island is ready."}</h1><p>{gameView ? gameView.winning_color ? "The final board and result are shown below." : simulationMode ? "Watch four strategy profiles play the island." : "Your board and available moves update after every action." : "Your table is set. Place your opening settlement to begin."}</p></div>
+      <div className="setup-heading"><div className="eyebrow"><span/> {gameView?.winning_color ? "THE GAME IS COMPLETE" : simulationMode ? "LIVE AI MATCH" : "THE ISLAND IS READY"}</div><h1>{gameView ? gameView.winning_color ? `${gameView.winning_color} wins.` : gameTitle(gameView.current_prompt) : "The island is ready."}</h1><p>{gameView ? gameView.winning_color ? "The final board and result are shown below." : simulationMode ? `Watch ${gamePlayers.length} strategy profiles play the island.` : "Your board and available moves update after every action." : "Your table is set. Place your opening settlement to begin."}</p></div>
       {gameView ? <div className="live-board-wrap"><div className="board-meta"><span>{gameView.winning_color ? `WINNER: ${gameView.winning_color}` : simulationMode ? `AI MATCH · TURN ${gameView.num_turns + 1}` : `YOUR TURN · ${gameView.current_prompt.replaceAll("_", " ")}`}</span><span>GAME {gameId.slice(0, 8).toUpperCase()}</span></div>
-      {simulationMode && <div className="simulation-controls"><div><Eye size={16}/><span><b>Watch mode</b><small>{simulationRunning ? `AIs play one turn every ${simulationDelay / 1000} seconds` : gameView.winning_color ? "Match complete" : "Simulation paused"}</small></span></div><label>Turn delay<select value={simulationDelay} disabled={loading} onChange={(event) => chooseSimulationDelay(Number(event.target.value))}><option value={750}>0.75 sec</option><option value={1200}>1.2 sec</option><option value={2000}>2 sec</option></select></label>{!gameView.winning_color && (simulationRunning ? <button disabled={loading} onClick={pauseSimulation}><Pause size={14}/> Pause</button> : <button onClick={resumeSimulation}><Play size={14}/> Resume</button>)}</div>}
+      {simulationMode && <div className="simulation-controls"><div><Eye size={16}/><span><b>Watch mode</b><small>{simulationRunning ? `AIs play one turn every ${simulationDelay / 1000} seconds` : gameView.winning_color ? "Match complete" : "Simulation paused"}</small></span></div><label>Turn delay<select value={simulationDelay} onChange={(event) => chooseSimulationDelay(Number(event.target.value))}><option value={500}>0.5 sec</option><option value={750}>0.75 sec</option><option value={1000}>1 sec</option><option value={1250}>1.25 sec</option><option value={1500}>1.5 sec</option><option value={2000}>2 sec</option><option value={5000}>5 sec</option></select></label>{!gameView.winning_color && (simulationRunning ? <button disabled={loading} onClick={pauseSimulation}><Pause size={14}/> Pause</button> : <button onClick={resumeSimulation}><Play size={14}/> Resume</button>)}</div>}
       <div className="play-instructions" aria-live="polite">
         {["DECIDE_TRADE", "DECIDE_ACCEPTEES"].includes(gameView.current_prompt)
           ? "Review the offer, then choose whether to accept, reject, or confirm it below."
@@ -274,8 +317,8 @@ function App() {
         {loading && !simulationMode && <span className="thinking"><LoaderCircle className="spin" size={15}/> Resolving turns…</span>}
       </div>
       {error && <p className="error-message">{error}</p>}
-      <div className="board-legend"><span><i className="legend-token red"/> 6 &amp; 8 · highest production</span><span><i className="legend-port"/> Coastal harbors</span><span><i className="legend-dot"/> Desert</span></div>
-      <div className="next-step"><div><b>{gameView.winning_color ? "Game complete" : simulationMode ? "Four AI players" : "Your table"}</b><small>{gameView.winning_color ? "Set up another game to play again." : simulationMode ? "Balanced · City and Army · Road Baron · Harbor Trader" : "Choose a build option or click one of its highlighted spots on the board."}</small></div><span className="you-badge">{gameView.winning_color ? "GAME COMPLETE" : `${gameView.current_playable_actions.length} LEGAL MOVES`}</span></div>
+      <div className="board-legend"><span><i className="legend-token red"/> 6 &amp; 8 · highest production</span><span><i className="legend-port"/> Coastal harbors</span><span><i className="legend-dot"/> Desert</span><span><i className="legend-settlement"/> Settlement</span><span><i className="legend-city"/> City</span></div>
+      <div className="next-step"><div><b>{gameView.winning_color ? "Game complete" : simulationMode ? `${gamePlayers.length} AI players` : "Your table"}</b><small>{gameView.winning_color ? "Set up another game to play again." : simulationMode ? gamePlayers.map((player) => player.name).join(" · ") : "Choose a build option or click one of its highlighted spots on the board."}</small></div><span className="you-badge">{gameView.winning_color ? "GAME COMPLETE" : `${gameView.current_playable_actions.length} LEGAL MOVES`}</span></div>
       </div> : error ? <div className="loading-board game-load-error"><p>{error}</p><button onClick={() => { pauseSimulation(); sessionStorage.removeItem("settlers-current-game"); setGameId(""); setError(""); setSimulationMode(false); setScreen("home"); }}>Start a new game</button></div> : <div className="loading-board"><LoaderCircle className="spin"/> Drawing the island…</div>}
     </section> : screen === "home" ? <>
       <section className="hero" id="top">
@@ -283,7 +326,7 @@ function App() {
           <div className="eyebrow"><span/> A NEW SHORE. A NEW STORY.</div>
           <h1>Find your place<br/>in a <em>new world.</em></h1>
           <p className="hero-lede">Settle a quiet island, build a thriving home, and see if your plans can outwit the table.</p>
-          <div className="hero-actions"><button className="primary-button" onClick={() => setScreen("setup")}>Begin your settlement <ArrowRight size={17}/></button><button className="watch-link" onClick={() => void startSimulation()} disabled={loading}><Eye size={15}/> Watch four AIs</button><a className="text-link" href="#how-it-works">Explore the island <ArrowDown size={15}/></a></div>
+          <div className="hero-actions"><button className="primary-button" onClick={openHumanSetup}>Begin your settlement <ArrowRight size={17}/></button><button className="watch-link" onClick={openSpectatorSetup}><Eye size={19}/><span><b>Watch an AI match</b><small>Choose 2–4 players and their models</small></span><ArrowRight size={17}/></button></div>
           <div className="hero-footnote"><span className="avatar-stack"><i>♟</i><i>♟</i><i>♟</i></span><span>Play solo against strategic AI<br/><b>2–4 players · One island to share</b></span></div>
         </div>
         <div className="island-art" aria-label="Illustration of a Catan island with fields, forest, hills, and mountains">
@@ -294,15 +337,15 @@ function App() {
         <div className="hero-bottom"><span>EST. ON THE ISLAND</span><div/><span>ROLL · TRADE · BUILD</span><div/><span>PLAY YOUR WAY</span></div>
       </section>
       <section className="intro-strip" id="how-it-works"><div><Sparkles size={19}/><span><b>Thoughtful AI opponents</b><small>Choose who joins your table</small></span></div><div><Leaf size={19}/><span><b>A fresh board every game</b><small>Fairly placed numbers and ports</small></span></div><div><Swords size={19}/><span><b>Your own strategy</b><small>Every game unfolds differently</small></span></div></section>
-      <section className="below-fold" id="about"><span className="eyebrow">A SMALL ISLAND. BIG DECISIONS.</span><h2>Every road begins<br/>with a choice.</h2><p>Gather what the island gives you. Find a harbor. Build toward the places that matter. Then see what the dice have in store.</p><button className="outline-button" onClick={() => setScreen("setup")}>Choose your table <ArrowRight size={16}/></button></section>
+      <section className="below-fold" id="about"><span className="eyebrow">A SMALL ISLAND. BIG DECISIONS.</span><h2>Every road begins<br/>with a choice.</h2><p>Gather what the island gives you. Find a harbor. Build toward the places that matter. Then see what the dice have in store.</p><button className="outline-button" onClick={openHumanSetup}>Choose your table <ArrowRight size={16}/></button></section>
     </> : <section className="setup-page">
       <button className="back-link" onClick={() => setScreen("home")}><ArrowLeft size={16}/> Back to the island</button>
-      <div className="setup-heading"><div className="eyebrow"><span/> PREPARE YOUR TABLE</div><h1>Who’s joining <em>you?</em></h1><p>Choose your table, then decide which minds you’d like to meet across the board.</p></div>
+      <div className="setup-heading"><div className="eyebrow"><span/> {spectatorSetup ? "SET UP A SPECTATOR MATCH" : "PREPARE YOUR TABLE"}</div><h1>{spectatorSetup ? <>Which AIs will <em>play?</em></> : <>Who’s joining <em>you?</em></>}</h1><p>{spectatorSetup ? "Choose 2–4 AI players and select a model for every seat." : "Choose your table, then decide which minds you’d like to meet across the board."}</p></div>
       <div className="setup-grid"><div className="setup-main">
         <div className="panel count-panel"><div className="section-title"><span className="step-number">01</span><div><h2>Choose your table</h2><p>How many settlers will share the island?</p></div></div><div className="count-options">{[2,3,4].map((count) => <button key={count} onClick={() => setCount(count)} className={`count-option ${seats.length === count ? "active" : ""}`}><Users size={19}/><b>{count}</b><small>PLAYERS</small>{seats.length === count && <Check className="check" size={16}/>}</button>)}</div></div>
-        <div className="panel players-panel"><div className="section-title"><span className="step-number">02</span><div><h2>Set the table</h2><p>You’ll play as the first seat. Choose an AI opponent for each other seat.</p></div></div><div className="seat-list">{seats.map((seat, index) => <div className="seat-row" key={index}><div className="seat-color" style={{ background: tones[index] }}>{seat.kind === "human" ? "Y" : index + 1}</div><div className="seat-info"><b>{seat.kind === "human" ? humanName.trim() || "Your seat" : `Player ${index + 1}`}</b><small>{seat.kind === "human" ? "RED · Human player" : `AI · ${players.find((player) => player.key === seat.aiKey)?.name ?? "Opponent"}`}</small></div>{seat.kind === "human" ? <label className="player-name-field"><span>Your name</span><input aria-label="Your player name" value={humanName} maxLength={24} onChange={(event) => { setHumanName(event.target.value); sessionStorage.setItem("settlers-player-name", event.target.value); }}/></label> : <label className="select-wrap"><span className="sr-only">Choose AI for player {index + 1}</span><select value={seat.aiKey} onChange={(event) => setSeats((current) => current.map((s, i) => i === index ? { ...s, aiKey: event.target.value } : s))}>{aiPlayers.map((player) => <option key={player.key} value={player.key}>{player.name}</option>)}</select><ChevronDown size={16}/></label>}</div>)}</div><button className="small-add" onClick={() => setCount(Math.min(4, seats.length + 1))} disabled={seats.length === 4}>+ ADD A SEAT</button></div>
+        <div className="panel players-panel"><div className="section-title"><span className="step-number">02</span><div><h2>Set the table</h2><p>{spectatorSetup ? "Choose a model for each AI seat." : "You’ll play as the first seat. Choose an AI opponent for each other seat."}</p></div></div><div className="seat-list">{seats.map((seat, index) => <div className="seat-row" key={index}><div className="seat-color" style={{ background: tones[index] }}>{seat.kind === "human" ? "Y" : index + 1}</div><div className="seat-info"><b>{seat.kind === "human" ? humanName.trim() || "Your seat" : `Player ${index + 1}`}</b><small>{seat.kind === "human" ? "RED · Human player" : `AI · ${players.find((player) => player.key === seat.aiKey)?.name ?? "Opponent"}`}</small></div>{seat.kind === "human" ? <label className="player-name-field"><span>Your name</span><input aria-label="Your player name" value={humanName} maxLength={24} onChange={(event) => { setHumanName(event.target.value); sessionStorage.setItem("settlers-player-name", event.target.value); }}/></label> : <label className="select-wrap"><span className="sr-only">Choose AI for player {index + 1}</span><select value={seat.aiKey} onChange={(event) => setSeats((current) => current.map((s, i) => i === index ? { ...s, aiKey: event.target.value } : s))}>{aiPlayers.map((player) => <option key={player.key} value={player.key}>{player.name}</option>)}</select><ChevronDown size={16}/></label>}</div>)}</div><button className="small-add" onClick={() => setCount(Math.min(4, seats.length + 1))} disabled={seats.length === 4}>+ ADD A SEAT</button></div>
         <div className="panel rules-panel"><div className="section-title"><span className="step-number">03</span><div><h2>The island</h2><p>A balanced classic layout, ready to explore.</p></div></div><div className="rules-row"><div className="mini-map">{[0,1,2,3,4,5,6].map((n) => <i key={n} className={`mini-hex h${n}`}>{[5,2,6,3,8,10,9][n]}</i>)}</div><div><b>Classic Catan board</b><small>Number tokens follow the official spiral, keeping 6 and 8 off neighboring hexes. Harbors ring the coast.</small></div><span className="included"><Check size={13}/> INCLUDED</span></div></div>
-      </div><aside className="setup-aside"><div className="island-card"><div className="aside-art"><div className="aside-sun"/><div className="aside-mountain"/><span className="aside-pine p1"/><span className="aside-pine p2"/><span className="aside-house"/><span className="aside-sea"/></div><div className="island-card-body"><span className="eyebrow">YOUR ADVENTURE AWAITS</span><h3>A new world<br/>is within reach.</h3><p>Gather your friends, build with care, and let the dice choose their own path.</p><div className="summary-line"><Users size={15}/>{seats.length} PLAYERS <span>·</span> CLASSIC BOARD</div><button onClick={startGame} disabled={loading} className="primary-button start-button">{loading ? <><LoaderCircle className="spin" size={17}/> Preparing island…</> : <>Set sail <ArrowRight size={17}/></>}</button>{error && <p className="error-message">{error}</p>}<small className="server-note">A local game server is needed to begin.</small></div></div></aside></div>
+      </div><aside className="setup-aside"><div className="island-card"><div className="aside-art"><div className="aside-sun"/><div className="aside-mountain"/><span className="aside-pine p1"/><span className="aside-pine p2"/><span className="aside-house"/><span className="aside-sea"/></div><div className="island-card-body"><span className="eyebrow">{spectatorSetup ? "SPECTATOR MATCH" : "YOUR ADVENTURE AWAITS"}</span><h3>{spectatorSetup ? <>Watch them<br/>play the island.</> : <>A new world<br/>is within reach.</>}</h3><p>{spectatorSetup ? "The AIs take every turn while you follow the board and model names." : "Gather your friends, build with care, and let the dice choose their own path."}</p><div className="summary-line"><Users size={15}/>{seats.length} PLAYERS <span>·</span> CLASSIC BOARD</div><button onClick={spectatorSetup ? startSimulation : startGame} disabled={loading} className="primary-button start-button">{loading ? <><LoaderCircle className="spin" size={17}/> Preparing island…</> : <>{spectatorSetup ? "Start AI match" : "Set sail"} <ArrowRight size={17}/></>}</button>{error && <p className="error-message">{error}</p>}<small className="server-note">A local game server is needed to begin.</small></div></div></aside></div>
     </section>}
     <footer><a className="brand footer-brand" href="#top"><span className="brand-mark"><Compass size={17}/></span><span>SETTLERS<small>CATAN AI PROJECT</small></span></a><span>Made for curious minds and would-be settlers.</span><span>© 2026 · BYU–IDAHO CS 499</span></footer>
   </main>;
@@ -363,13 +406,20 @@ function PlayerScoreboard({ view, players, humanName, spectator = false }: { vie
       const current = !view.winning_color && view.current_color === color;
       const winner = view.winning_color === color;
       const player = players.find((entry) => entry.color === color);
+      const finalPoints = view.winning_color && player?.final_victory_points != null ? player.final_victory_points : null;
+      const finalVpCards = view.winning_color && player?.final_victory_point_cards != null ? player.final_victory_point_cards : null;
+      const displayedPoints = finalPoints ?? points;
+      const adaptiveProfile = player?.key === "ADAPTIVE_AI" ? view.player_state[`${prefix}ADAPTIVE_PROFILE`] : null;
+      const adaptiveReason = player?.key === "ADAPTIVE_AI" ? view.player_state[`${prefix}ADAPTIVE_REASON`] : null;
+      const adaptiveLabel = typeof adaptiveProfile === "string" ? adaptiveProfileNames[adaptiveProfile] ?? adaptiveProfile : null;
       const playerName = player?.is_bot ? player.name : color === "RED" && !spectator ? humanName.trim() || "Player" : "Human player";
       const seatLabel = winner ? "WINNER" : current ? !spectator && color === "RED" ? "YOU · TURN" : "TURN" : !spectator && color === "RED" ? "YOU" : `PLAYER ${index + 1}`;
-      return <article key={color} className={`score-card score-corner-${index + 1}${current ? " is-current" : ""}${winner ? " is-winner" : ""}`} style={{ borderLeftColor: colorTones[color] ?? tones[index % tones.length] }} aria-label={`${color}, ${playerName}: ${points} public victory points${longestRoad ? ", longest road" : ""}${largestArmy ? ", largest army" : ""}`}>
+      return <article key={color} className={`score-card score-corner-${index + 1}${current ? " is-current" : ""}${winner ? " is-winner" : ""}`} style={{ borderLeftColor: colorTones[color] ?? tones[index % tones.length] }} aria-label={`${color}, ${playerName}: ${displayedPoints} ${finalPoints == null ? "public" : "final"} victory points${finalVpCards != null ? `, ${finalVpCards} hidden victory point cards revealed` : ""}${adaptiveLabel ? `, adaptive strategy ${adaptiveLabel}` : ""}${longestRoad ? ", longest road worth 2 points" : ""}${largestArmy ? ", largest army worth 2 points" : ""}`}>
         <div className="score-card-heading"><span className="player-color-dot" style={{ backgroundColor: colorTones[color] ?? tones[index % tones.length] }}/><strong>{color}</strong><span>{seatLabel}</span></div>
         <div className="score-model-name" title={playerName}>{playerName}</div>
-        <div className="score-card-points"><b>{points}</b><span>PUBLIC VP</span></div>
-        {(longestRoad || largestArmy) && <div className="score-awards">{longestRoad && <span className="award-tag road-award">Longest Road <b>{roadLength}</b></span>}{largestArmy && <span className="award-tag army-award">Largest Army <b>{armySize}</b></span>}</div>}
+        {adaptiveLabel && <div className="score-strategy" title={typeof adaptiveReason === "string" ? adaptiveReason : "Adaptive Catan AI selects a profile from the current game state."}>Strategy · {adaptiveLabel}</div>}
+        <div className="score-card-points"><b>{displayedPoints}</b><span>{finalPoints == null ? "PUBLIC VP" : "FINAL VP"}</span></div>
+        {(longestRoad || largestArmy || finalVpCards != null) && <div className="score-awards">{longestRoad && <span className="award-tag road-award"><span>Longest Road <b>+2 VP</b></span><small>{roadLength} roads</small></span>}{largestArmy && <span className="award-tag army-award"><span>Largest Army <b>+2 VP</b></span><small>{armySize} knights</small></span>}{finalVpCards != null && <span className="award-tag vp-award"><span>Victory Point Cards <b>+{finalVpCards} VP</b></span><small>{finalVpCards === 0 ? "No hidden cards" : `${finalVpCards} card${finalVpCards === 1 ? "" : "s"} revealed`}</small></span>}</div>}
       </article>;
     })}
   </div>;
@@ -449,6 +499,7 @@ function BoardPreview({ tiles, nodes, edges, actions, buildMode, robberCoordinat
   tiles: BoardTile[]; nodes: Record<string, GameNode>; edges: GameEdge[]; actions: GameAction[]; buildMode: "BUILD_ROAD" | "BUILD_SETTLEMENT" | "BUILD_CITY" | null; robberCoordinate: number[]; busy: boolean;
   onNodeClick: (id: number) => void; onEdgeClick: (id: [number, number]) => void; onTileClick: (coordinate: number[]) => void;
 }) {
+  const water = tiles.filter(({ tile }) => tile.type === "WATER");
   const land = tiles.filter(({ tile }) => tile.type === "RESOURCE_TILE" || tile.type === "DESERT");
   const ports = tiles.filter(({ tile }) => tile.type === "PORT");
   const points = (cx: number, cy: number, radius: number) => Array.from({ length: 6 }, (_, i) => { const angle = Math.PI / 180 * (60 * i - 30); return `${cx + radius * Math.cos(angle)},${cy + radius * Math.sin(angle)}`; }).join(" ");
@@ -459,10 +510,11 @@ function BoardPreview({ tiles, nodes, edges, actions, buildMode, robberCoordinat
   const isEdgeLegal = (id: [number,number]) => (!buildMode || buildMode === "BUILD_ROAD") && actions.some((action) => action[1] === "BUILD_ROAD" && Array.isArray(action[2]) && [...action[2] as number[]].sort((a,b) => a-b).join(",") === [...id].sort((a,b) => a-b).join(","));
   const isRobberLegal = (coordinate: number[]) => actions.some((action) => action[1] === "MOVE_ROBBER" && Array.isArray(action[2]) && Array.isArray(action[2][0]) && (action[2][0] as number[]).join(",") === coordinate.join(","));
   return <svg className="board-svg" viewBox="0 0 760 660" role="group" aria-label="Catan board with numbered resource tiles and ports">
+    {water.map(({ coordinate, tile }) => { const [x,y] = coords(coordinate); return <polygon key={`water-${tile.id ?? coordinate.join(",")}`} points={points(x,y,61)} fill="#c7dfe3" stroke="#f4eddc" strokeWidth="4"/>; })}
     {land.map(({ coordinate, tile }) => { const [x,y] = coords(coordinate); const isDesert = tile.type === "DESERT"; const robber = coordinate.join(",") === robberCoordinate.join(","); const target = isRobberLegal(coordinate); const label = `Move robber to ${isDesert ? "desert" : `${tile.resource?.toLowerCase() ?? "resource"} tile`} ${tile.number ?? ""}`.trim(); return <g key={`tile-${tile.id}`} onClick={() => target && !busy && onTileClick(coordinate)} onKeyDown={(event) => { if (target && !busy && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onTileClick(coordinate); } }} role={target ? "button" : undefined} tabIndex={target ? 0 : undefined} aria-label={target ? label : undefined} style={{ cursor: target ? "pointer" : "default" }}><polygon points={points(x,y,61)} fill={isDesert ? "#d9c99c" : resourceColors[tile.resource ?? ""] ?? "#a3b58c"} stroke={target ? "#49634d" : "#f4eddc"} strokeWidth={target ? 6 : 4}/>{tile.number != null && <g><circle cx={x} cy={y} r="22" fill="#fbf6e9" stroke={tile.number === 6 || tile.number === 8 ? "#a34f3c" : "#b8a77e"} strokeWidth="2"/><text x={x} y={y+6} textAnchor="middle" fontFamily="DM Sans, sans-serif" fontSize="17" fontWeight="700" fill={tile.number === 6 || tile.number === 8 ? "#a34f3c" : "#435444"}>{tile.number}</text></g>}{isDesert && <text x={x} y={y+4} textAnchor="middle" fontSize="9" letterSpacing="2" fill="#807354">DESERT</text>}{robber && <text x={x} y={y-32} textAnchor="middle" fontSize="15">♟</text>}</g>; })}
-    {ports.map(({ coordinate, tile }) => { const [x,y] = coords(coordinate); const resource = tile.resource ? tile.resource.slice(0,1) : "✦"; return <g key={`port-${tile.id}`}><polygon points={points(x,y,61)} fill="#d8e5dc" stroke="#f4eddc" strokeWidth="4"/><circle cx={x} cy={y} r="19" fill="#f8f5e8" stroke="#9bb0a2"/><text x={x} y={y-1} textAnchor="middle" fontSize="10" fontWeight="700" fill="#44675b">{resource}</text><text x={x} y={y+10} textAnchor="middle" fontSize="7" fontWeight="700" fill="#44675b">{tile.resource ? "2:1" : "3:1"}</text></g>; })}
+    {ports.map(({ coordinate, tile }) => { const [x,y] = coords(coordinate); const resource = tile.resource === "WOOD" ? "Wd" : tile.resource === "WHEAT" ? "Wh" : tile.resource?.slice(0,1) ?? "✦"; const labelColor = tile.resource === "WOOD" ? "#536f45" : tile.resource === "WHEAT" ? "#9b7938" : "#44675b"; const label = tile.resource ? `${tile.resource.toLowerCase()} 2:1 port` : "any resource 3:1 port"; return <g key={`port-${tile.id}`} aria-label={label}><polygon points={points(x,y,61)} fill="#d8e5dc" stroke="#f4eddc" strokeWidth="4"/><circle cx={x} cy={y} r="19" fill="#f8f5e8" stroke="#9bb0a2"/><text x={x} y={y-1} textAnchor="middle" fontSize={resource.length > 1 ? "9" : "10"} fontWeight="700" fill={labelColor}>{resource}</text><text x={x} y={y+10} textAnchor="middle" fontSize="7" fontWeight="700" fill="#44675b">{tile.resource ? "2:1" : "3:1"}</text></g>; })}
     {edges.map((edge) => { const [x,y] = coords(edge.tile_coordinate); const [start,end] = edgeEnds[edge.direction]; const [dx1,dy1] = nodeOffsets[start]; const [dx2,dy2] = nodeOffsets[end]; const legal = isEdgeLegal(edge.id); const colors: Record<string,string> = { RED: "#bd6547", BLUE: "#4d8190", ORANGE: "#e87524", WHITE: "#71865c" }; const label = `Build road between intersections ${edge.id[0]} and ${edge.id[1]}`; return <g key={`edge-${edge.id.join("-")}`}><line x1={x+dx1} y1={y+dy1} x2={x+dx2} y2={y+dy2} stroke={edge.color ? colors[edge.color] : legal ? "#49634d" : "#f4eddc"} strokeWidth={edge.color ? 8 : legal ? 6 : 3} strokeLinecap="round" opacity={edge.color || legal ? 1 : .45}/>{legal && <circle cx={x+(dx1+dx2)/2} cy={y+(dy1+dy2)/2} r="12" fill="transparent" pointerEvents="all" style={{ cursor: "pointer" }} role="button" tabIndex={0} aria-label={label} onKeyDown={(event) => { if (!busy && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onEdgeClick(edge.id); } }} onClick={() => !busy && onEdgeClick(edge.id)}/>}</g>; })}
-    {Object.values(nodes).map((node) => { const legal = isNodeLegal(node.id); if (!legal && !node.building) return null; const [x,y] = coords(node.tile_coordinate); const [dx,dy] = nodeOffsets[node.direction]; const colors: Record<string,string> = { RED: "#bd6547", BLUE: "#4d8190", ORANGE: "#e87524", WHITE: "#71865c" }; const nodeAction = actions.find((action) => action[2] === node.id && ["BUILD_SETTLEMENT","BUILD_CITY"].includes(action[1]) && (!buildMode || action[1] === buildMode)); const label = nodeAction?.[1] === "BUILD_CITY" ? `Upgrade settlement at intersection ${node.id} to a city` : `Build settlement at intersection ${node.id}`; return <circle key={`node-${node.id}`} cx={x+dx} cy={y+dy} r={node.building ? 8 : 7} fill={node.color ? colors[node.color] : "#fbf6e9"} stroke={node.color ? "#f8f1dd" : "#49634d"} strokeWidth={2} style={{ cursor: legal ? "pointer" : "default" }} role={legal ? "button" : undefined} tabIndex={legal ? 0 : undefined} aria-label={legal ? label : undefined} onKeyDown={(event) => { if (legal && !busy && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onNodeClick(node.id); } }} onClick={() => legal && !busy && onNodeClick(node.id)}/>; })}
+    {Object.values(nodes).map((node) => { const legal = isNodeLegal(node.id); if (!legal && !node.building) return null; const [x,y] = coords(node.tile_coordinate); const [dx,dy] = nodeOffsets[node.direction]; const colors: Record<string,string> = { RED: "#bd6547", BLUE: "#4d8190", ORANGE: "#e87524", WHITE: "#71865c" }; const nodeAction = actions.find((action) => action[2] === node.id && ["BUILD_SETTLEMENT","BUILD_CITY"].includes(action[1]) && (!buildMode || action[1] === buildMode)); const label = nodeAction?.[1] === "BUILD_CITY" ? `Upgrade settlement at intersection ${node.id} to a city` : `Build settlement at intersection ${node.id}`; const pieceColor = node.color ? colors[node.color] : "#fbf6e9"; const outline = node.color ? "#f8f1dd" : "#49634d"; return <g key={`node-${node.id}`} style={{ cursor: legal ? "pointer" : "default" }} role={legal ? "button" : undefined} tabIndex={legal ? 0 : undefined} aria-label={legal ? label : undefined} onKeyDown={(event) => { if (legal && !busy && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onNodeClick(node.id); } }} onClick={() => legal && !busy && onNodeClick(node.id)}>{node.building === "CITY" ? <rect x={x+dx-9} y={y+dy-9} width={18} height={18} rx={2} fill={pieceColor} stroke={outline} strokeWidth={2}/> : <circle cx={x+dx} cy={y+dy} r={node.building === "SETTLEMENT" ? 7 : 6} fill={pieceColor} stroke={outline} strokeWidth={2}/>}</g>; })}
   </svg>;
 }
 

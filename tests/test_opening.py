@@ -2,10 +2,12 @@ import unittest
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 import networkx as nx
-from catanatron import Color
+from catanatron import Color, Game, RandomPlayer
 from catanatron.models.board import STATIC_GRAPH
 from catanatron.models.enums import RESOURCES, WOOD, BRICK, SHEEP, WHEAT, ORE, SETTLEMENT
 from opening import OpeningScorer, OpeningWeights, PIP
+from catan_ai_player import CatanAIPlayer
+from play_analysis import play_analysis
 
 
 def board_fixture(tile_numbers=None, production=None, ports=None, buildings=None):
@@ -22,6 +24,21 @@ def board_fixture(tile_numbers=None, production=None, ports=None, buildings=None
 
 
 class OpeningTests(unittest.TestCase):
+    def test_analyzer_explains_opening_candidates_and_selected_highest(self):
+        game = Game([CatanAIPlayer(Color.RED)] + [
+            RandomPlayer(color) for color in (Color.BLUE, Color.WHITE, Color.ORANGE)
+        ], seed=42)
+        lines = []
+
+        play_analysis(game, lines.append, max_decisions=1)
+
+        transcript = '\n'.join(lines)
+        self.assertIn('opening settlement candidates', transcript.lower())
+        self.assertIn('production', transcript.lower())
+        self.assertIn('diversity', transcript.lower())
+        self.assertIn('port', transcript.lower())
+        self.assertIn('[SELECTED; HIGHEST]', transcript)
+
     def test_supply_uses_probability_not_hex_count(self):
         _, scorer = board_fixture({ORE: [6, 8], SHEEP: [2, 3, 12],
                                    WOOD: [5, 9], BRICK: [5, 9], WHEAT: [5, 9]})
